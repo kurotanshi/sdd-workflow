@@ -38,6 +38,15 @@ _ACCEPTANCE_FIELDS = frozenset({
 _REPORTED_PATHS = 20
 
 
+@dataclass(slots=True)
+class _Unresolved:
+    """An unaccepted change an integrating commit made to one path."""
+
+    path: str
+    before: TreeEntry
+    after: TreeEntry
+
+
 @dataclass(frozen=True, slots=True)
 class AcceptanceResult:
     acceptance_id: str
@@ -279,7 +288,10 @@ def _evaluate_target(
             if item == accepted[path]
         }
         if record_required:
-            found |= {name for name, state in record_state(commit).items() if state == "match"}
+            found |= {
+                repository.relative(paths.directory / name)
+                for name, state in record_state(commit).items() if state == "match"
+            }
         return frozenset(found)
 
     # Product and record must hold in one target tree: found apart, the product
@@ -301,17 +313,23 @@ def _evaluate_target(
             if extra:
                 brought[commit] = extra
     watched += [path for extra in brought.values() for path in extra]
-    unresolved: dict[str, TreeEntry] = {}
+    unresolved: list[_Unresolved] = []
     for commit in repository.first_parent_commits(base, tip, watched):
-        restored = {
-            path for path, item in repository.entries(commit, unresolved).items()
-            if item == unresolved[path]
-        } if unresolved else set()
-        for path in restored:
-            del unresolved[path]
-        extra = brought.get(commit, set()) - restored - set(unresolved)
-        if extra:
-            unresolved.update(repository.entries(f"{commit}^1", extra))
+        extra = brought.get(commit, set())
+        earlier = repository.entries(f"{commit}^1", extra) if extra else {}
+        paths_now = extra | {item.path for item in unresolved}
+        now = repository.entries(commit, paths_now) if paths_now else {}
+        for path in extra:
+            # Continuing an unresolved change keeps its starting point; changing
+            # what someone else wrote in between starts a new one.
+            continued = [
+                item for item in unresolved if item.path == path and item.after == earlier[path]
+            ]
+            for item in continued:
+                item.after = now[path]
+            if not continued:
+                unresolved.append(_Unresolved(path, earlier[path], now[path]))
+        unresolved = [item for item in unresolved if now[item.path] != item.before]
         recorded = record_required and _record_problem(record_state(commit)) is None
         record_seen = record_seen or recorded
         if not (accepted.keys() <= parts(commit) if accepted else recorded):
@@ -326,15 +344,17 @@ def _evaluate_target(
     if record_required:
         delivery["record_on_target"] = record_seen
         at_tip = _record_problem(record_state(tip))
+        missing = [
+            f"{paths.relative}/{name}"
+            for name, state in record_state(tip).items() if state == "missing"
+        ]
+        if integrated is None and len(missing) < len(ARTIFACT_NAMES):
+            delivery["missing_on_target"] = missing
         if not record_seen:
             reasons.append(
                 at_tip if at_tip == "approval_evidence_missing_on_target"
                 else "acceptance_record_missing_on_target"
             )
-            delivery["missing_on_target"] = [
-                f"{paths.relative}/{name}"
-                for name, state in record_state(tip).items() if state == "missing"
-            ]
         elif at_tip == "acceptance_record_conflict":
             # Later removal does not undo the historical fact; contradiction does.
             reasons.append(at_tip)
