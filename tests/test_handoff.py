@@ -161,37 +161,6 @@ class InterruptionTests(HandoffCase):
 
 
 class TakeoverTests(HandoffCase):
-    def test_uncommitted_work_is_reported_and_summary_staleness_detected(self) -> None:
-        self.repository()
-        self.two_tasks()
-        self.commit("approved")
-        (self.root / "app.txt").write_text("half\n")
-        (self.root / "new.txt").write_text("draft\n")
-        (self.root / "other.txt").write_text("staged\n")
-        self.git("add", "other.txt")
-        first = self.ready()
-        tree = first["worktree"]
-        self.assertEqual((tree["staged"], tree["unstaged"], tree["untracked"], tree["branch"]),
-                         (["other.txt"], ["app.txt"], ["new.txt"], "feature"))
-        self.assertEqual(first["verification"], "not_recorded")
-        self.assertEqual(first["writer_activity"], "not_verified")
-        self.assertEqual(first["summary_state"], "not_provided")
-        token = first["fingerprint"]
-        self.assertEqual(
-            self.ready("--expected-fingerprint", token)["summary_state"], "current")
-        for change in (
-            lambda: (self.root / "app.txt").write_text("more\n"),
-            lambda: (self.root / "new.txt").write_text("again\n"),
-            lambda: self.git("add", "app.txt"),
-            lambda: self.commit("move head"),
-            self.complete,
-        ):
-            change()
-            _, result = self.handoff("--expected-fingerprint", token)
-            self.assertEqual(result["data"]["summary_state"], "stale")
-            self.assertIn("HANDOFF_SUMMARY_STALE", [item["code"] for item in result["warnings"]])
-            token = result["data"]["fingerprint"]
-
     def test_next_step_follows_the_lifecycle(self) -> None:
         self.repository()
         self.author()
@@ -230,9 +199,6 @@ class TakeoverTests(HandoffCase):
                 self.author()
                 self.approve()
                 self.commit("share proposal")
-                outgoing = self.ready()["portability"]
-                self.assertEqual(outgoing["other_machine"], "incomplete")
-                self.assertIn("proposal_files_not_in_git", outgoing["reasons"])
                 clone = self.root.parent / "clone"
                 self.git("clone", "--no-local", str(self.root), str(clone))
                 data = self.blocked("HANDOFF_EVIDENCE_MISSING", root=clone)
@@ -247,7 +213,7 @@ class TakeoverTests(HandoffCase):
                     self.assertNotEqual(code, 0)
                 self.assertEqual(content(clone), before)
 
-    def test_shared_clone_continues_and_reports_what_is_not_shared(self) -> None:
+    def test_shared_clone_continues(self) -> None:
         self.repository()
         self.two_tasks()
         self.complete()
@@ -255,12 +221,9 @@ class TakeoverTests(HandoffCase):
         clone = self.root.parent / "clone"
         self.git("clone", "--no-local", str(self.root), str(clone))
         data = self.ready(root=clone)
-        self.assertEqual((data["next_task"]["ordinal"], data["portability"]["other_machine"]),
-                         (2, "matches_last_fetch"))
-        self.assertEqual(self.ready()["portability"]["reasons"], ["no_upstream"])
-        (clone / "app.txt").write_text("local\n")
-        self.assertEqual(self.ready(root=clone)["portability"]["reasons"],
-                         ["product_changes_uncommitted"])
+        self.assertEqual((data["next_task"]["ordinal"], data["next_step"]), (2, "continue_task"))
+        self.assertEqual((data["verification"], data["writer_activity"]),
+                         ("not_recorded", "not_verified"))
 
     def test_wrong_worktree_points_to_the_proposal(self) -> None:
         self.repository()
@@ -278,8 +241,7 @@ class TakeoverTests(HandoffCase):
         self.author()
         self.approve()
         data = self.ready()
-        self.assertEqual((data["worktree"]["git"], data["portability"]["other_machine"]),
-                         ("unavailable", "unknown"))
+        self.assertEqual(data["worktree"]["git"], "unavailable")
         self.git("init", "-b", "main")
         (self.root / "app.txt").write_text("base\n")
         self.commit("base")

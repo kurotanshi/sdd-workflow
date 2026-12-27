@@ -713,8 +713,7 @@ class HandoffRegressions(InterruptionTests):
         self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
         self.commit("first task")
         self.git("fetch", cwd=clone)
-        data = self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
-        self.assertIn("upstream_commits_not_merged", data["portability"]["reasons"])
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
 
     def linked(self) -> Path:
         self.shared()
@@ -889,17 +888,6 @@ class HandoffRegressions(InterruptionTests):
         self.assertEqual(self.ready()["next_step"], "continue_task")
         self.assertEqual(self.ready(root=linked)["next_step"], "continue_task")
 
-    def test_summary_without_git_covers_only_the_proposal(self) -> None:
-        self.author()
-        self.approve()
-        token = self.ready()["fingerprint"]
-        (self.root / "product.txt").write_text("later\n")
-        code, result = self.handoff("--expected-fingerprint", token)
-        self.assertEqual((code, result["data"]["summary_state"], result["data"]["next_step"]),
-                         (0, "proposal_only", "continue_task"))
-        self.assertEqual([item["code"] for item in result["warnings"]],
-                         ["HANDOFF_PRODUCT_UNVERIFIED"])
-
     def test_checked_acceptance_items_are_not_task_progress(self) -> None:
         self.shared()
         linked = self.root.parent / "linked"
@@ -952,7 +940,7 @@ class HandoffRegressions(InterruptionTests):
         self.cli("approve", NAME, "--expected-snapshot", digest, root=clone)
         self.git("commit", "-a", "--amend", "-m", "approved", cwd=clone)
         data = self.ready(root=clone)
-        self.assertGreater(data["worktree"]["upstream_only_commits"], 0)
+        self.assertNotEqual(self.git("rev-list", "--count", "HEAD..@{upstream}", cwd=clone), "0")
         self.assertEqual(data["next_step"], "continue_task")
 
     def test_rebased_branch_is_not_mistaken_for_upstream_work(self) -> None:
@@ -969,7 +957,7 @@ class HandoffRegressions(InterruptionTests):
         self.git("commit", "-am", "first task", cwd=clone)
         self.git("rebase", "origin/main", cwd=clone)
         data = self.ready(root=clone)
-        self.assertGreater(data["worktree"]["upstream_only_commits"], 0)
+        self.assertNotEqual(self.git("rev-list", "--count", "HEAD..@{upstream}", cwd=clone), "0")
         self.assertEqual(data["next_task"]["ordinal"], 2)
 
     def test_unrelated_legacy_work_with_the_same_name_does_not_stop_takeover(self) -> None:
@@ -1007,13 +995,6 @@ class HandoffRegressions(InterruptionTests):
         self.assertEqual(self.blocked("GIT_CONFLICT_UNRESOLVED")["worktree"]["conflicted"],
                          ["app.txt"])
 
-    def test_permission_change_makes_a_summary_stale(self) -> None:
-        self.shared()
-        (self.root / "app.txt").write_text("changed")
-        token = self.ready()["fingerprint"]
-        (self.root / "app.txt").chmod(0o755)
-        self.assertEqual(self.ready("--expected-fingerprint", token)["summary_state"], "stale")
-
     def test_worktree_without_sdd_directory_points_to_the_proposal(self) -> None:
         self.repository()
         linked = self.root.parent / "linked"
@@ -1046,7 +1027,7 @@ class ParallelRegressions(ParallelCase):
         base, (first, second) = plan["base_commit"], plan["ready"]
         merged = self.worker(second, {"lib/b.txt": "done\n"}, base=base)
         tree = self.root.parent / "first"
-        self.git("worktree", "add", "-b", first["branch"], str(tree), base)
+        self.git("worktree", "add", "-b", "first", str(tree), base)
         self.git("merge", "--no-ff", "--no-edit", merged, cwd=tree)
         self.git("restore", "--source", base, "--staged", "--worktree", ".", cwd=tree)
         (tree / "a.txt").write_text("done\n")
@@ -1057,100 +1038,62 @@ class ParallelRegressions(ParallelCase):
                      "--base", base, "--result", result]
         self.assertEqual(invoke(self.root, arguments)[0], 1)
 
-    def test_worker_cannot_run_any_managed_write(self) -> None:
-        item = self.start()["ready"][0]
-        tree = self.root.parent / "w"
-        self.git("worktree", "add", "-b", item["branch"], str(tree), "HEAD")
-        status = self.status(root=tree)
-        complete = ["complete-task", NAME, "1", "--expected-snapshot",
-                    status["snapshot"]["snapshot_digest"], "--expected-task-digest",
-                    status["tasks"][0]["task_digest"]]
-        for arguments in (["create", "new"], ["rebuild-index"], complete):
-            self.assertEqual(invoke(tree, arguments)[0], 1, arguments)
-        with patch.dict(os.environ, PATH="/nonexistent"):
-            self.assertEqual(invoke(tree, complete)[0], 1)
-        self.assertEqual(self.git("status", "--porcelain", cwd=tree), "")
-
     def test_only_one_result_of_a_task_is_integrated(self) -> None:
+        """Both results pass alone and merge cleanly, so only this check stops the second."""
+
         plan = self.start()
-        base, item = plan["base_commit"], plan["ready"][0]
-        first = self.worker(item, {"a.txt": "one\n"}, base=base)
-        again = {**item, "branch": item["branch"] + "-2"}
-        second = self.worker(again, {"a.txt": "two\n"}, base=base)
-        self.git("merge", "--no-ff", "-m", "T1", second)
-        batch = self.batch()
-        states = {row["branch"]: row["state"] for row in batch["worker_branches"]}
-        self.assertEqual(states, {item["branch"]: "superseded",
-                                  again["branch"]: "merged_not_recorded"})
-        self.assertEqual(batch["next_step"], "resolve_worker_results")
+        base, item = plan["base_commit"], plan["ready"][1]
+        first = self.worker(item, {"lib/one.py": "one\n"}, base=base)
+        second = self.worker(item, {"lib/two.py": "two\n"}, base=base)
+        self.git("merge", "--no-ff", "-m", "T2", second)
         self.check(item, first, base, error="PARALLEL_RESULT_SUPERSEDED")
-        self.assertEqual(self.check(again, second, base)["next_step"], "verify_and_complete")
+        self.assertEqual(self.check(item, second, base)["next_step"], "verify_and_complete")
 
-    def test_worker_commit_after_its_merge_does_not_free_the_task(self) -> None:
+    def test_integrated_result_is_found_after_its_files_moved_or_were_undone(self) -> None:
+        for undo in (["mv", "lib/one.py", "one.py"], ["rm", "lib/one.py"]):
+            with self.subTest(undo=undo[0]):
+                self.setUp()
+                plan = self.start()
+                base, item = plan["base_commit"], plan["ready"][1]
+                first = self.worker(item, {"lib/one.py": "one\n"}, base=base)
+                second = self.worker(item, {"lib/two.py": "two\n"}, base=base)
+                self.git("merge", "--no-ff", "-m", "T2", first)
+                self.git(*undo)
+                self.git("commit", "-m", "later change")
+                self.check(item, second, base, error="PARALLEL_RESULT_SUPERSEDED")
+
+    def test_integrated_result_is_found_inside_a_merged_side_branch(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][1]
+        first = self.worker(item, {"lib/one.py": "one\n"}, base=base)
+        second = self.worker(item, {"lib/two.py": "two\n"}, base=base)
+        self.git("switch", "-c", "side")
+        self.git("merge", "--no-ff", "-m", "T2", first)
+        self.git("mv", "lib/one.py", "one.py")
+        self.git("commit", "-m", "move")
+        self.git("switch", "feature")
+        self.git("merge", "--no-ff", "-m", "side", "side")
+        self.check(item, second, base, error="PARALLEL_RESULT_SUPERSEDED")
+
+    def test_worker_commit_after_its_merge_is_not_integrated(self) -> None:
         plan = self.start()
         base, item = plan["base_commit"], plan["ready"][0]
-        again = {**item, "branch": item["branch"] + "-2"}
-        item = {**item, "branch": item["branch"] + "-retry/2"}
         merged = self.worker(item, {"a.txt": "one\n"}, base=base)
-        other = self.worker(again, {"a.txt": "two\n"}, base=base)
         self.git("merge", "--no-ff", "-m", "T1", merged)
-        self.worker(item, {"a.txt": "later\n"}, base=merged)
-        rows = {row["branch"]: row for row in self.batch()["worker_branches"]}
-        self.assertEqual((rows[item["branch"]]["state"], rows[item["branch"]]["commit"]),
-                         ("merged_not_recorded", merged))
-        self.check(again, other, base, error="PARALLEL_RESULT_SUPERSEDED")
-
-    def test_running_worker_keeps_its_scope_in_the_next_batch(self) -> None:
-        plan = self.start(
-            "- `T1`：前置 無；範圍 `a.txt`\n- `T2`：前置 `T1`；範圍 `b.txt`\n"
-            "- `T3`：前置 無；範圍 `b.txt`\n- `T4`：前置 無；範圍 `c.txt`\n", count=4)
-        items = {item["task_id"]: item for item in plan["ready"]}
-        self.assertEqual(list(items), ["T1", "T3", "T4"])
-        base = plan["base_commit"]
-        self.git("branch", items["T3"]["branch"], base)
-        self.git("merge", "--no-ff", "-m", "T1",
-                 self.worker(items["T1"], {"a.txt": "one\n"}, base=base))
-        self.finish(1)
-        batch = self.batch()
-        self.assertEqual([item["task_id"] for item in batch["ready"]], ["T3", "T4"])
-        self.assertEqual(batch["deferred"],
-                         [{"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T3"]}])
-        # Removing the assignment releases its files.
-        self.git("branch", "-D", items["T3"]["branch"])
-        self.assertEqual([item["task_id"] for item in self.batch()["ready"]], ["T2", "T4"])
+        later = self.worker(item, {"a.txt": "later\n"}, base=merged)
+        self.check(item, later, base, error="PARALLEL_DISPATCH_STALE")
 
     def test_scope_covers_every_commit_not_only_the_final_difference(self) -> None:
         plan = self.start()
         base, item = plan["base_commit"], plan["ready"][0]
         tree = self.root.parent / "w"
-        self.git("worktree", "add", "-b", item["branch"], str(tree), base)
+        self.git("worktree", "add", "-b", "worker", str(tree), base)
         for name, action in (("outside.txt", "write"), ("a.txt", "write"), ("outside.txt", "rm")):
             (tree / name).unlink() if action == "rm" else (tree / name).write_text("x\n")
             self.git("add", "-A", cwd=tree)
             self.git("commit", "-m", name, cwd=tree)
         self.check(item, self.git("rev-parse", "HEAD", cwd=tree), base,
                    error="PARALLEL_SCOPE_VIOLATION")
-
-    def test_delivered_result_comes_before_sequential_work(self) -> None:
-        plan = self.start()
-        base = plan["base_commit"]
-        self.assertEqual(plan["next_step"], "assign_ready_tasks")
-        for item, files in zip(plan["ready"], ({"a.txt": "1\n"}, {"lib/x.py": "2\n"})):
-            result = self.worker(item, files, base=base)
-            if item["task_id"] == "T1":
-                self.git("merge", "--no-ff", "-m", "T1", result)
-                self.finish(1)
-        batch = self.batch()
-        self.assertEqual((batch["execution"], batch["next_step"]),
-                         ("sequential", "resolve_worker_results"))
-
-    def test_handoff_in_a_worker_worktree_points_to_the_coordinator(self) -> None:
-        item = self.start()["ready"][0]
-        tree = self.root.parent / "w"
-        self.git("worktree", "add", "-b", item["branch"], str(tree), "HEAD")
-        code, result = invoke(tree, ["handoff", NAME])
-        self.assertEqual((code, codes(result), result["data"]["next_step"]),
-                         (1, ["PARALLEL_WORKER_WORKTREE"], "stop"))
 
     def test_plan_is_read_from_the_approved_projection(self) -> None:
         self.plan()

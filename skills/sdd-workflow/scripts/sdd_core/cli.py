@@ -43,12 +43,10 @@ from .delivery import accept_change, withdraw_acceptance
 from .git_state import GitEvidenceError, GitRepository, inspect_tracking, metadata_not_checked_out
 from .handoff import (
     archived_change,
-    fingerprint,
     inspect_operation,
     inspect_worktree,
     next_step,
     other_worktrees,
-    portability,
     approval_elsewhere,
     progress_elsewhere,
     upstream_progress,
@@ -59,7 +57,6 @@ from .parallel import (
     describe_plan,
     has_plan,
     parse_plan,
-    require_coordinator,
     require_dependencies,
 )
 from .transitions import (
@@ -330,8 +327,6 @@ def build_parser() -> argparse.ArgumentParser:
     withdraw.add_argument("--reason", required=True)
     plan = commands.add_parser("parallel-plan")
     plan.add_argument("short_name")
-    plan.add_argument("--worker-skill-sha256")
-    plan.add_argument("--running", action="append", default=[], metavar="TASK_ID")
     result = commands.add_parser("check-worker-result")
     result.add_argument("short_name")
     result.add_argument("task_id")
@@ -340,7 +335,6 @@ def build_parser() -> argparse.ArgumentParser:
     result.add_argument("--result", required=True)
     handoff = commands.add_parser("handoff")
     handoff.add_argument("short_name")
-    handoff.add_argument("--expected-fingerprint")
     handoff.add_argument("--use-this-worktree", action="store_true")
     return parser
 
@@ -453,7 +447,6 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         first = (Path.cwd() if cwd is None else Path(cwd)) / namespace.root
         if first.is_dir() and not (first / "sdd").exists():
             _require_runtime_support()
-            require_coordinator(first.resolve())
             return _creation_result(first.resolve(), namespace.short_name)
     try:
         root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
@@ -465,7 +458,6 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         return _handoff_not_found(namespace.short_name, error, start.resolve())
     if _writes(namespace):
         _require_runtime_support()
-        require_coordinator(root.path)
     if namespace.command == "create":
         return _creation_result(root.path, namespace.short_name)
     if namespace.command in _PROPOSAL_MUTATIONS:
@@ -633,7 +625,6 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         return CommandResult(command="repair-proposal-format", data=data)
     if namespace.command in {"parallel-plan", "check-worker-result"}:
         paths = resolve_proposal_paths(root.path, namespace.short_name)
-        require_coordinator(root.path)
         return _parallel_result(paths, namespace)
     if namespace.command == "approve":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
@@ -1536,16 +1527,7 @@ def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> Com
             base=namespace.base, result=namespace.result,
         )
         return CommandResult(command=namespace.command, data=data)
-    handshake = runtime_handshake()
-    if namespace.worker_skill_sha256 not in {None, handshake["skill_sha256"]}:
-        raise TransitionError(
-            "PARALLEL_WORKER_INCOMPATIBLE", "exclude_worker",
-            "The worker uses a different Skill package",
-        )
-    return CommandResult(command=namespace.command, data={
-        **describe_plan(paths, model, plan, running=frozenset(namespace.running)),
-        "required_worker_skill_sha256": handshake["skill_sha256"],
-    })
+    return CommandResult(command=namespace.command, data=describe_plan(paths, model, plan))
 
 
 def _handoff_not_found(
@@ -1612,7 +1594,7 @@ def _handoff_write_blocker(
 def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
     """Rebuild takeover evidence; never writes and never trusts a prior summary."""
 
-    short_name, expected_fingerprint = namespace.short_name, namespace.expected_fingerprint
+    short_name = namespace.short_name
     try:
         paths = resolve_proposal_paths(project_root, short_name)
     except ProposalPathError as error:
@@ -1644,10 +1626,6 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
         CliIssue(item.code, item.action, item.message, "error")
         for item in diagnose_runtime_package()
     ]
-    try:
-        require_coordinator(project_root)
-    except TransitionError as error:
-        blockers.append(CliIssue(error.code, error.action, error.message, "error"))
     if worktree["conflicted"]:
         blockers.append(CliIssue(
             "GIT_CONFLICT_UNRESOLVED", "resolve_git_conflict",
@@ -1708,22 +1686,6 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
         blocked = _handoff_write_blocker(paths, parsed.outcome, state, operation)
         blockers.extend([blocked] if blocked is not None else [])
     errors = [*blockers, *errors]
-    current = fingerprint(paths, worktree)
-    summary_state = "not_provided"
-    if expected_fingerprint is not None:
-        summary_state = "current" if expected_fingerprint == current else "stale"
-        if summary_state == "stale":
-            warnings.append(CliIssue(
-                "HANDOFF_SUMMARY_STALE", "use_current_evidence",
-                "The project changed after that summary; use this result instead", "warning",
-            ))
-        elif worktree["git"] != "available":
-            summary_state = "proposal_only"
-            warnings.append(CliIssue(
-                "HANDOFF_PRODUCT_UNVERIFIED", "review_product_changes",
-                "Only the proposal still matches that summary; without Git, later product "
-                "changes cannot be detected", "warning",
-            ))
     tasks = data.get("tasks") or []
     change = data.get("change") or {}
     pending = [item for item in tasks if not item["completed"]]
@@ -1753,18 +1715,15 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
             ),
             "worktree": {
                 key: value for key, value in worktree.items()
-                if key not in {"entries", "absent_in_head"}
+                if key not in {"absent_in_head", "unpushed_commits", "upstream_only_commits"}
             },
             "other_worktrees": elsewhere,
-            "portability": portability(tracking, worktree),
             "missing_evidence": missing,
             "runtime": {
                 key: handshake[key] for key in ("engine_version", "skill_sha256", "capabilities")
             },
             "verification": "not_recorded",
             "writer_activity": "not_verified",
-            "fingerprint": current,
-            "summary_state": summary_state,
         },
         warnings=tuple(sorted(warnings, key=lambda issue: issue.sort_key)),
         errors=tuple(sorted(errors, key=lambda issue: issue.sort_key)),
@@ -2162,13 +2121,11 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             f"{result.data['task_id']}: in scope files={len(result.data['changed_paths'])} "
             f"next={result.data['next_step']}\n"
         )
-    elif result.command == "handoff" and "fingerprint" in result.data:
+    elif result.command == "handoff" and "completed_count" in result.data:
         stdout.write(
             f"{result.data['short_name']}: {result.data['state']} "
             f"tasks={result.data['completed_count']}/{result.data['task_count']} "
-            f"next={result.data['next_step']} "
-            f"uncommitted={result.data['worktree']['change_count']} "
-            f"fingerprint={result.data['fingerprint']}\n"
+            f"next={result.data['next_step']}\n"
         )
     elif result.command == "create" and result.data:
         stdout.write(f"{result.data['short_name']}: reserved {result.data['path']} "

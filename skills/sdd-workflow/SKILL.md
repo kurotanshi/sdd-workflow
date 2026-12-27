@@ -17,7 +17,7 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - Run package-local discovery once before the first SDD CLI command in a session. Zero, ambiguous, failed, or incompatible discovery must fail closed. Never substitute a runtime from `PATH`, another checkout, or another Agent's Skill root.
 - The bundled CLI is the only authority for discovery, parsing, validation, canonical status, tasks, acceptance, snapshots, diagnostics, managed fields, terminal moves, and INDEX. If it fails, fail closed and never fall back to prose parsing.
 - Never directly edit lifecycle status, checkbox markers, machine metadata, archive paths, or INDEX. Direct prose edits are limited to new draft authoring, authorized revision prose, and an approved research conclusion.
-- Work on and verify one canonical task at a time. Do not invent requirements, combine unrelated changes, or mark a task complete merely because code was written.
+- Verify and complete one canonical task at a time. Do not invent requirements, combine unrelated changes, or mark a task complete merely because code was written.
 - Acceptance, Git integration, and deployment are separate facts. Never infer one from another or from task completion.
 - `data.change.workflow` from `status` selects the closing rules: `in-place-v2` (new proposals), `in-place-v1`, or `legacy`. Never convert a proposal between them.
 - Abandonment requires read-only preflight followed by exact `確認放棄 <short-name>`. It retains implementation and Git work.
@@ -53,7 +53,7 @@ Commands:
 
 ```text
 list --state active|history
-handoff <short-name> [--expected-fingerprint <digest>]
+handoff <short-name>
 create <short-name>
 validate <short-name>
 status <short-name>
@@ -101,18 +101,18 @@ When only unchecked tasks or `### 平行執行` need to change, do the same with
 
 ## Implementation
 
-Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first.
+Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first; its batches then decide what starts next.
 
 1. Run fresh `status`; continue only from `approved`, or approve a draft that the user just confirmed and require successful `after_state`. Before approving, read any `### 決策紀錄`; a `待決定` that could change behavior, scope, or acceptance blocks approval until the user decides and the draft says so.
 2. Select the next unchecked canonical task and its acceptance conditions. Inspect target files, related tests, and enough project patterns for the smallest in-scope change. Consult official documentation only when correctness depends on a versioned dependency.
 3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, or a specification gap stop for a decision.
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
-6. Use `next_task` and the returned snapshot for the next item without routine completion messages. Stop and ask only when the goal or acceptance would change or cannot be met, or when further authorization is needed. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion verify every acceptance condition on the final result, report `全部完成` with the evidence for each condition first, and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
+6. Continue without routine completion messages. Stop and ask only when the goal or acceptance would change or cannot be met, or when further authorization is needed. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion verify every acceptance condition on the final result, report `全部完成` with the evidence for each condition first, and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
 
 ## Takeover
 
-Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
+Run `handoff` with your own runtime in the original worktree. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
 
 ## Abandonment
 

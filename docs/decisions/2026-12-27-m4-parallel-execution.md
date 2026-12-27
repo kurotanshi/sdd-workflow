@@ -48,6 +48,8 @@ within that approval.
 
 The opt-in default and the rule that only the user starts a plan were later
 replaced by [agent-owned task splitting](2026-12-27-agent-owned-task-split.md).
+Worker branch names and the write refusal in worker worktrees were removed; see
+[leaving harness work to the host](2026-12-27-harness-boundary.md).
 
 ## Rollback boundary
 Removing the commands needs no migration. Existing plans remain ordinary scope

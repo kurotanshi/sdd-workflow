@@ -16,13 +16,12 @@ For a planned handoff, invoke the Skill explicitly (`/sdd-workflow` or
 `$sdd-workflow`) with `交接 <short-name>`. These two words are not automatic
 selection triggers. The current
 operator stops mutation and reports progress, unverified work, uncommitted
-paths, blockers, the next step, and a fingerprint. No handoff file is written.
+paths, blockers, and the next step. No handoff file is written.
 
 The receiving operator opens the same worktree and invokes `接手 <short-name>`.
 It rebuilds the state with its own package, so the same step works after an
-interruption that left no summary. A fingerprint mismatch means the summary is
-stale. The receiver must not reuse an old snapshot from the handoff message,
-must keep uncommitted changes, and must rerun checks whose results are not
+interruption that left no summary. The current result always overrides a summary.
+The receiver must not reuse an old snapshot from the handoff message, must keep uncommitted changes, and must rerun checks whose results are not
 recorded.
 
 Confirm that the previous operator has stopped; the CLI cannot prove it. On
@@ -36,11 +35,11 @@ proposal, and workers write only product files on their own branches and
 worktrees. The user confirms the goal and acceptance conditions once; the
 coordinator decides the split, and may revise it with `approve --tasks-only`
 without asking again. The mode applies only to a proposal whose approved scope
-contains a parallel plan. The CLI refuses every managed write from a worker branch, and
-rejects results outside the assigned files or for a different goal. A
-coordinator who takes over rebuilds the assignments from the worker branches
-with `parallel-plan`. Without a compatible worker the same proposal is
-completed sequentially. For Orca, see
+contains a parallel plan. Only independent tasks run together, and one batch is
+integrated completely before the next one starts. The CLI rejects results
+outside the assigned files, for a different goal, or for files that have already
+changed. Starting, tracking, and recovering workers belongs to the host or an
+agent manager. Without workers the same proposal is completed sequentially. For Orca, see
 [`operations/orca.md`](operations/orca.md).
 
 ## Conflicts and archives

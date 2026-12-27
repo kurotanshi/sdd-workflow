@@ -1,4 +1,8 @@
-"""Opt-in parallel plans: task identity, dependencies, and write scopes.
+"""Parallel plans: task identity, dependencies, and write scopes.
+
+Starting, tracking, and recovering workers belongs to the host or an agent
+manager. This module decides only which tasks may run at the same time and
+whether a result belongs to its assignment.
 
 A plan is ordinary text inside the approved scope section, so approval and
 revision already protect it and older runtimes simply work sequentially. This
@@ -12,7 +16,6 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from .approval import approval_manifest_sha256, project_approval_manifest
@@ -24,12 +27,9 @@ from .task_identity import task_digest
 from .transitions import TransitionError, load_in_place_metadata
 
 
-WORKER_BRANCH_ROOT = "sdd-worker"
 _TASK_ID = re.compile(r"^(T[1-9][0-9]?)[：:]\s*\S")
 # Older proposals may use the same heading for ordinary prose.
 _ROW_START = re.compile(r"^`?T[1-9][0-9]?\b")
-_BRANCH = re.compile(r"/(?P<id>T[1-9][0-9]?)-(?P<dispatch>[0-9a-f]{12})")
-_OUTSTANDING = frozenset({"delivered", "merged_not_recorded", "not_delivered"})
 _QUOTED = re.compile(r"`([^`]+)`")
 
 
@@ -194,13 +194,9 @@ def in_scope(path: str, scope: tuple[str, ...]) -> bool:
 
 
 def ready_batch(
-    plan: tuple[PlannedTask, ...], assigned: frozenset[str] = frozenset()
+    plan: tuple[PlannedTask, ...]
 ) -> tuple[list[PlannedTask], list[dict[str, Any]]]:
-    """Choose, in task order, unblocked tasks whose write scopes do not overlap.
-
-    A task that already has a worker keeps its scope until it is completed or its
-    worker branch is removed, so a later batch never assigns the same files twice.
-    """
+    """Choose, in task order, unblocked tasks whose write scopes do not overlap."""
 
     done = {item.task_id for item in plan if item.task.completed}
     done |= {name for item in plan for name in item.needs} - {item.task_id for item in plan}
@@ -213,13 +209,8 @@ def ready_batch(
         if waiting:
             deferred.append({"task_id": item.task_id, "reason": "dependency", "waits_for": waiting})
             continue
-        held = [
-            other for other in plan
-            if other.task_id in assigned and not other.task.completed
-            and item.task_id not in assigned
-        ]
         clash = [
-            other.task_id for other in dict.fromkeys((*held, *ready))
+            other.task_id for other in ready
             if any(overlaps(a, b) for a in item.scope for b in other.scope)
         ]
         if clash:
@@ -247,7 +238,7 @@ def require_dependencies(plan: tuple[PlannedTask, ...] | None, ordinal: int) -> 
 def dispatch_id(
     paths: ProposalPaths, model: CanonicalProposal, item: PlannedTask, base: str
 ) -> str:
-    """Bind one assignment to the goal, the exact task and its scope, and the base.
+    """Bind one assignment to the goal, its own plan row and task, and the base.
 
     Splitting other tasks differently leaves a running worker's instructions correct.
     """
@@ -259,6 +250,7 @@ def dispatch_id(
             "change_id": _change_id(paths),
             "task_id": item.task_id,
             "task_digest": item.digest,
+            "needs": sorted(item.needs),
             "write_scope": sorted(item.scope),
             "base": base,
         },
@@ -273,178 +265,42 @@ def _change_id(paths: ProposalPaths) -> str | None:
 
 
 def describe_plan(
-    paths: ProposalPaths, model: CanonicalProposal, plan: tuple[PlannedTask, ...] | None,
-    *, running: frozenset[str] = frozenset(),
+    paths: ProposalPaths, model: CanonicalProposal, plan: tuple[PlannedTask, ...] | None
 ) -> dict[str, Any]:
-    """Report the next safe batch, or why work must stay sequential.
+    """Report the next safe batch, or why work must stay sequential."""
 
-    ``running`` names tasks that already have a worker. Whoever starts workers knows
-    this; a newly ready task must not touch the same files as one of them.
-    """
-
-    unknown = running - {item.task_id for item in plan or () if not item.task.completed}
-    if unknown:
-        raise TransitionError(
-            "PARALLEL_TASK_NOT_RUNNING", "correct_running_tasks",
-            f"Not unfinished tasks of this plan: {', '.join(sorted(unknown))}",
-        )
     reasons: list[str] = []
     if plan is None:
         reasons.append("not_enabled")
     elif model.status != "approved":
         reasons.append("not_approved")
     base = None
-    branches: list[dict[str, Any]] = []
     try:
         repository = GitRepository(paths.project_root)
         base = repository.commit("HEAD")
         own = repository.relative(paths.sdd_root) + "/"
         if any(not path.startswith(own) for _, path in repository.worktree_changes()):
             reasons.append("uncommitted_changes")
-        branches = _worker_branches(repository, paths, model, plan or (), base)
     except (GitEvidenceError, ValueError):
         reasons.append("git_unavailable")
-    ready, deferred = ready_batch(
-        plan or (),
-        running | {row["task_id"] for row in branches if row["state"] in _OUTSTANDING},
-    )
-    ready = [item for item in ready if item.task_id not in running]
-    if plan is not None and len(ready) < 2 and not running:
+    ready, deferred = ready_batch(plan or ())
+    if plan is not None and len(ready) < 2:
         reasons.append("no_parallel_batch")
     parallel = not reasons
-    states = {row["state"] for row in branches}
-    if states & {"delivered", "merged_not_recorded"} or not parallel and "not_delivered" in states:
-        # Finished or running work comes first, whichever mode follows.
-        step = "resolve_worker_results"
-    elif running and not ready:
-        step = "wait_for_running_tasks"
-    else:
-        step = "assign_ready_tasks" if parallel else "work_sequentially"
     return {
         "short_name": paths.directory.name,
         "execution": "parallel" if parallel else "sequential",
         "sequential_reasons": reasons,
-        "next_step": step,
+        "next_step": "assign_ready_tasks" if parallel else "work_sequentially",
         "base_commit": base,
         "tasks": [item.to_dict() for item in plan or ()],
         "ready": [
-            {
-                **item.to_dict(),
-                "dispatch_id": dispatch,
-                "branch": worker_branch(paths, item, dispatch),
-            }
+            {**item.to_dict(), "dispatch_id": dispatch_id(paths, model, item, base)}
             for item in ready
-            for dispatch in (dispatch_id(paths, model, item, base),)
         ] if parallel and base else [],
         "deferred": deferred,
         "acceptance_conditions": list(model.acceptance_conditions),
-        "worker_branches": branches,
     }
-
-
-def worker_branch(paths: ProposalPaths, item: PlannedTask, dispatch: str) -> str:
-    """Carry the assignment in the branch name so an interruption cannot lose it."""
-
-    return f"{WORKER_BRANCH_ROOT}/{paths.directory.name}/{item.task_id}-{dispatch[:12]}"
-
-
-def _worker_branches(
-    repository: GitRepository,
-    paths: ProposalPaths,
-    model: CanonicalProposal,
-    plan: tuple[PlannedTask, ...],
-    head: str,
-) -> list[dict[str, Any]]:
-    """Rebuild outstanding assignments from existing worker branches."""
-
-    output = repository.text(
-        "for-each-ref", "--format=%(refname:short) %(objectname)",
-        f"refs/heads/{WORKER_BRANCH_ROOT}/{paths.directory.name}/",
-    )
-    rows = []
-    for branch, commit in (line.split(" ") for line in output.splitlines()):
-        base, merged = _integration_base(repository, commit, head)
-        match = _BRANCH.search(branch)
-        item = next((item for item in plan if match and item.task_id == match["id"]), None)
-        dispatch = dispatch_id(paths, model, item, base) if item and base else None
-        if item and dispatch and not dispatch.startswith(match["dispatch"]) and not merged:
-            # A worker may have committed again after its result was merged.
-            shared = repository.text("merge-base", head, commit)
-            older, merged = _integration_base(repository, shared, head)
-            if merged and older:
-                commit, base = shared, older
-                dispatch = dispatch_id(paths, model, item, base)
-        if item is None or dispatch is None or not dispatch.startswith(match["dispatch"]):
-            state, dispatch = "stale", None
-        elif item.task.completed:
-            state = "recorded"
-        elif merged:
-            state = "merged_not_recorded"
-        else:
-            state = "not_delivered" if commit == base else "delivered"
-        rows.append({
-            "branch": branch, "commit": commit, "state": state,
-            "task_id": item.task_id if item else None,
-            "base_commit": base if dispatch else None, "dispatch_id": dispatch,
-        })
-    integrated = {row["task_id"] for row in rows if row["state"] == "merged_not_recorded"}
-    for row in rows:
-        if row["task_id"] in integrated and row["state"] in {"delivered", "not_delivered"}:
-            row["state"] = "superseded"
-    return rows
-
-
-def _integration_base(
-    repository: GitRepository, commit: str, head: str
-) -> tuple[str | None, bool]:
-    """Return the commit a branch started from and whether it is merged."""
-
-    if commit == head:
-        return commit, False
-    mainline = head
-    merged = _is_ancestor(repository, commit, head)
-    if merged:
-        merges = repository.text(
-            "rev-list", "--first-parent", "--merges", "--parents", head
-        ).splitlines()
-        parents = next((row.split()[1:] for row in merges if commit in row.split()[2:]), None)
-        if parents is None:
-            # Still at its starting point, or integrated without a merge commit.
-            return commit, False
-        mainline = parents[0]
-    found = repository.run("merge-base", mainline, commit)
-    return (found.stdout.decode("ascii").strip() or None) if found.returncode == 0 else None, merged
-
-
-def require_coordinator(project_root: Path) -> None:
-    """Keep every proposal write out of worker worktrees."""
-
-    try:
-        branch = GitRepository(project_root).current_ref() or ""
-    except GitEvidenceError:
-        branch = _head_without_git(project_root)
-    if branch.startswith(f"refs/heads/{WORKER_BRANCH_ROOT}/"):
-        raise TransitionError(
-            "PARALLEL_WORKER_WORKTREE", "use_coordinator_worktree",
-            "Proposal progress is recorded only in the coordinator's worktree",
-        )
-
-
-def _head_without_git(project_root: Path) -> str:
-    """Read the checked-out branch when Git itself cannot run."""
-
-    for directory in (project_root, *project_root.parents):
-        location = directory / ".git"
-        try:
-            if location.is_file():
-                target = location.read_text("utf-8").removeprefix("gitdir:").strip()
-                location = directory / target
-            if location.is_dir():
-                head = (location / "HEAD").read_text("utf-8").strip()
-                return head.removeprefix("ref:").strip()
-        except (OSError, UnicodeDecodeError):
-            return ""
-    return ""
 
 
 def _is_ancestor(repository: GitRepository, older: str, newer: str) -> bool:
@@ -502,15 +358,6 @@ def check_result(
                 "The result does not continue from the assigned base commit",
             )
         merged = _is_ancestor(repository, result_commit, head)
-        integrated = [
-            row["branch"] for row in _worker_branches(repository, paths, model, plan, head)
-            if row["task_id"] == task_id and row["state"] == "merged_not_recorded"
-        ]
-        if integrated and not merged:
-            raise TransitionError(
-                "PARALLEL_RESULT_SUPERSEDED", "verify_integrated_result",
-                f"Another result of {task_id} is already merged: {', '.join(integrated)}",
-            )
         # Integration merges from the common ancestor. Unless that is the
         # assigned base, the merge changes files this comparison never shows.
         if (
@@ -525,6 +372,22 @@ def check_result(
             )
         prefix = repository.relative(paths.project_root)
         prefix = "" if prefix == "." else prefix + "/"
+        # Nobody else owns these files during a batch, so a change to them here is
+        # another result of this task, merged but not recorded, or outside work.
+        # Every commit counts: the files may have been moved or undone since.
+        taken = [] if merged else sorted({
+            entry.path
+            for commit in repository.text("rev-list", f"{base_commit}..{head}").splitlines()
+            for entry in repository.diff(f"{commit}^1", commit)
+            if entry.path.startswith(prefix) and any(
+                overlaps(entry.path[len(prefix):], scope) for scope in item.scope
+            )
+        })
+        if taken:
+            raise TransitionError(
+                "PARALLEL_RESULT_SUPERSEDED", "verify_integrated_result",
+                f"Files of {task_id} changed here after it was assigned: {', '.join(taken)}",
+            )
         changed = [entry.path for entry in repository.diff(base_commit, result_commit)]
         # Integration keeps every commit, so a change undone later still counts.
         touched = {

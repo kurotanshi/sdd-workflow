@@ -41,18 +41,20 @@ after you agree.
 2. Start one worker per item:
 
    ```bash
-   orca orchestration worker-start --spec-file <task-file> --worktree new-child \
+   orca orchestration worker-start --environment local --spec-file <task-file> \
+     --worktree new-child \
      --name <name> --base-branch <base_commit> --agent <agent>
    ```
 
    `--base-branch` is required: without it Orca starts from the project's default
-   branch, and the result cannot be integrated.
+   branch, and the result cannot be integrated. `--environment local` keeps the
+   worker on this machine; see Orca's own guide for other machines.
 3. End the turn. Orca wakes the coordinator; it must not poll.
-4. On `worker_done`, take the commit from the worker's report or branch, run
-   `check-worker-result`, merge, verify, and `complete-task`. Then run `parallel-plan`
-   again and start what became ready. `parallel-plan` does not see Orca's branches:
-   pass every task that Orca's `worker-list` still shows as active with `--running`,
-   so that no new worker touches the same files.
+4. On a successful `worker_done`, take the commit from the worker's report or
+   branch, run `check-worker-result`, merge, verify, and `complete-task`. For a failed
+   one, follow Orca's retry rules. When no worker of the batch still runs
+   and every usable result is integrated and completed, run `parallel-plan` again
+   and start the next batch.
 5. When all acceptance conditions are verified, report the final result.
 
 ## Avoid
@@ -63,6 +65,8 @@ after you agree.
 - **Treating `worker_done` as completion.** It is a worker's own report.
 - **Mixing up identifiers.** Orca's Dispatch ID and this Skill's `dispatch_id` are
   different values.
+- **Starting a task while the current batch is open.** The CLI does not know what
+  Orca is running; a new task could change files that a worker still owns.
 - **Workers running SDD commands or editing `sdd/`.** `check-worker-result` rejects
   such a result.
 - **Removing a worktree before its result is merged,** or one with uncommitted work.
