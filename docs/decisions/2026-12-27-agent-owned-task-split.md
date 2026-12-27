@@ -21,8 +21,7 @@ integrated unnoticed.
 - Changed behavior, type, acceptance, prose under the plan heading, or completed
   task text passed off as a new split
 - Several new splits in a row, followed by a goal change
-- A worker branch named by another tool, before and after an interruption
-- Reassignment after a merge conflict
+- Workers started by a tool that names its own branches
 
 ## Observed evidence
 - Rules and failure cases: `tests/test_parallel.py`
@@ -39,8 +38,11 @@ integrated unnoticed.
   work in stages, instead of asking the user to make the request smaller.
 - **Require the Skill on every worker.** Workers may not write proposal files or run
   SDD commands, and their results are checked by the coordinator.
-- **Require our branch names.** Agent managers add their own prefix. A Git setting
-  of the branch carries the assignment, and Git removes it with the branch.
+- **Track workers of another tool in the CLI.** An earlier version of this change
+  registered foreign branches, reassigned tasks, and reported waiting. That is the
+  work of an agent harness, which agent managers already do and which a Skill
+  cannot do reliably: it has no process of its own to wait, wake, or enforce. It
+  was removed before merging.
 - **Rules for one Agent manager inside the Skill.** The Skill stays the same for
   every tool; Orca details are in [`operations/orca.md`](../operations/orca.md).
 
@@ -55,6 +57,7 @@ No stored format changed. Without the new options, a changed split needs a norma
 approval, and existing plans still work.
 
 ## Follow-up
+- Decide which remaining harness-like features to remove before the next release.
 - Run the workflow with a real Orca installation and with Codex as coordinator.
 - The comparison is textual. If a live case shows a task adding behavior beyond the
   confirmed goal, reconsider showing task changes in the final report.

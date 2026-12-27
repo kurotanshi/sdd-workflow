@@ -10,8 +10,8 @@ as of 2026-12-27 and has not been verified with a live Orca installation.
 | Decision | Owner |
 | --- | --- |
 | Goal, exclusions, acceptance conditions, final result | You |
-| Split, order, assignment, retry, integration, `sdd/` progress | The coordinator Agent, using this Skill |
-| Starting workers, their worktrees, messages, and status | Orca |
+| Split, order, checking and integrating results, `sdd/` progress | The coordinator Agent, using this Skill |
+| Worktrees, branch names, starting workers, waiting, retries, recovery | Orca |
 
 You do not start or approve subtasks. The Orca workers need no SDD Skill.
 
@@ -34,25 +34,26 @@ after you agree.
 
 ## What the coordinator does
 
-1. Run `parallel-plan` and write each `ready` item's `brief` to a file outside the
-   project.
+1. Run `parallel-plan` and write one task file per `ready` item, outside the
+   project: the approved `## 要改什麼` text, the task, its acceptance conditions,
+   `write_scope`, `base_commit`, `dispatch_id`, and the worker rules from the Skill.
+   Orca keeps this text, so the assignment can be found again after an interruption.
 2. Start one worker per item:
 
    ```bash
-   orca orchestration worker-start --spec-file <brief-file> --worktree new-child \
+   orca orchestration worker-start --spec-file <task-file> --worktree new-child \
      --name <name> --base-branch <base_commit> --agent <agent>
    ```
 
    `--base-branch` is required: without it Orca starts from the project's default
    branch, and the result cannot be integrated.
-3. Orca chooses the branch name. Read it with
-   `git -C <worker-worktree> branch --show-current`, then run `register-worker` with
-   the item's `dispatch_id` and `base_commit`.
-4. End the turn. Orca wakes the coordinator; it must not poll.
-5. On `worker_done`, take the commit from the worker's report or branch, run
+3. End the turn. Orca wakes the coordinator; it must not poll.
+4. On `worker_done`, take the commit from the worker's report or branch, run
    `check-worker-result`, merge, verify, and `complete-task`. Then run `parallel-plan`
-   again and start what became ready.
-6. When all acceptance conditions are verified, report the final result.
+   again and start what became ready. `parallel-plan` does not see Orca's branches:
+   pass every task that Orca's `worker-list` still shows as active with `--running`,
+   so that no new worker touches the same files.
+5. When all acceptance conditions are verified, report the final result.
 
 ## Avoid
 

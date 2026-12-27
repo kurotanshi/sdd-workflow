@@ -134,7 +134,7 @@ def validate_package() -> None:
         , "rebuild-index", "validate-index", "doctor", "archive", "abandon"
         , "repair-archive-record", "repair-proposal-format"
         , "create", "accept", "withdraw-acceptance", "handoff"
-        , "parallel-plan", "register-worker", "check-worker-result"
+        , "parallel-plan", "check-worker-result"
     }
     if commands != expected or "parse" in commands:
         raise AssertionError(f"unexpected public CLI commands: {sorted(commands)}")

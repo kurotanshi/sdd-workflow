@@ -11,9 +11,17 @@ Plan parallel work when at least two tasks can each deliver their own code and t
 in separate files, for example independent modules, commands, or pages. Do this at
 proposal time without being asked. Every worker costs setup and integration, so
 join edits of a few lines into one task, and keep a change made only of such edits
-sequential. Settle a shared interface in an earlier task that
-the others depend on. Start every unchecked task with a stable ID, and keep an ID
-when a later revision reorders tasks:
+sequential.
+
+Only independent tasks may run at the same time; otherwise work is repeated or
+conflicts. Two tasks are dependent when they need the same file, or when one uses
+a name, data format, or behavior that the other creates or changes, even in
+different files. List the earlier one as a prerequisite, and settle a shared
+interface in a task that the others depend on. When unsure, treat them as
+dependent. If no two tasks are independent, add no plan.
+
+Start every unchecked task with a stable ID, and keep an ID when a later revision
+reorders tasks:
 
 ```text
 - [ ] T1：新增匯出格式並通過其測試
@@ -42,37 +50,43 @@ sequentially or ask.
 ## Coordinator
 
 One coordinator owns all proposal writes. Workers never run an SDD command and
-never edit `sdd/`.
+never edit `sdd/`. They need no SDD Skill.
+
+When the host or an agent manager starts and tracks workers, it owns their
+worktrees, branch names, waiting, retries, and recovery. Use its own rules for
+those, and use this Skill only to choose ready tasks and to check each result.
 
 1. If the current branch is the project's default branch, first create a branch
-   for this change. Run `parallel-plan <short-name>` and follow its `next_step`:
-   - `resolve_worker_results`: handle the `worker_branches` entries with the
-     problem table before other work, even when `execution` is `sequential`. An
-     entry shows only that commits exist. If that worker is still running, leave
-     it alone and assign the other `ready` tasks.
-   - `assign_ready_tasks`: assign every `ready` task that you have a worker for.
-     You may do one yourself in this worktree when no worker needs its files.
-   - `wait_for_workers`: wait with the host's own notification; do not poll.
-   - `work_sequentially`: use the normal implementation steps;
-     `sequential_reasons` explains why. `uncommitted_changes` means workers would
-     miss local work: commit only your own changes, including this proposal when
-     Git does not ignore it. Work left by a previous operator stays as it is; then
-     work sequentially.
-2. A worker is any Agent that can edit and commit in its own worktree of this
-   repository. It needs no SDD Skill. Without one, work sequentially.
-3. Create the worktree outside the project directory, on the returned `branch`,
-   from `base_commit`. If the host or an agent manager creates it and chooses the
-   branch name, make it start from exactly `base_commit` and run `register-worker`
-   with the actual branch as soon as it exists. Unregistered work is invisible
-   after an interruption. Give the worker the returned `brief` unchanged.
-4. When a worker reports, run `check-worker-result` for its commit. Then, one
-   result at a time, `git merge --no-ff` it, rerun the task's checks and any
-   affected checks on the merged state, compare the merged diff with the
-   confirmed goal, and only then call `complete-task` with fresh `status`
-   evidence. A worker's own report or tests never complete a task.
-5. After each completed task run `parallel-plan` again and assign what became
-   ready; do not wait for the whole batch. At the end verify every acceptance
-   condition on the integrated result, exactly as in sequential work.
+   for this change. Run `parallel-plan <short-name>` and follow its `next_step`.
+   `resolve_worker_results` comes first: handle the `worker_branches` entries with
+   the problem table so finished work is not repeated. `work_sequentially` means
+   the normal implementation steps; `sequential_reasons` explains why.
+   `uncommitted_changes` means workers would miss local work: commit only your own
+   changes, including this proposal when Git does not ignore it. Work left by a
+   previous operator stays as it is; then work sequentially.
+2. Give each `ready` task to one worker that can edit and commit in its own
+   worktree outside the project directory, starting from exactly `base_commit`.
+   Skip a task that a worker already has, and never start a task that is not `ready`. When you create the branch, keep the
+   returned `branch` name: it carries the assignment through an interruption, and
+   a suffix such as `-2` is allowed. A tool may choose its own name, but then only
+   that tool remembers the assignment. Once a plan is approved, work sequentially
+   only when no worker is available or `sequential_reasons` says so; tasks too small
+   for a worker are joined when planning, not skipped here.
+3. Give the worker the full approved `## 要改什麼` text, the task, its acceptance
+   conditions, `write_scope`, `base_commit`, and `dispatch_id`. Require it to do
+   only that task, run relevant checks, commit in its worktree without merging or
+   rebasing, and report the commit, the commands it ran, and their results. It
+   stops and reports when it needs another file or the goal is unclear.
+4. When a worker reports, run `check-worker-result` for its commit in the
+   coordinator's worktree. Then, one result at a time, `git merge --no-ff` it, rerun
+   the task's checks and any affected checks on the merged state, compare the
+   merged diff with the confirmed goal, and only then call `complete-task` with
+   fresh `status` evidence. A worker's own report or tests never complete a task or
+   release the tasks that depend on it.
+5. Then run `parallel-plan` again with `--running <task-id>` for each task that a
+   worker still has. Only this keeps a newly ready task off the files that worker is
+   changing. `wait_for_running_tasks`: start nothing. At the end verify every
+   acceptance condition on the integrated result, exactly as in sequential work.
 
 Answer a worker's question from the confirmed goal. Ask the user only when the
 goal or an acceptance condition would change or cannot be met, or when more
@@ -83,14 +97,13 @@ own task and scope did not change stay valid.
 Commands:
 
 ```bash
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json parallel-plan <short-name> [--reassign <task-id>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json register-worker <short-name> <task-id> --dispatch-id <digest> --base <commit> --branch <name>
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json parallel-plan <short-name> [--running <task-id> ...]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json check-worker-result <short-name> <task-id> --dispatch-id <digest> --base <commit> --result <commit>
 ```
 
 ## Problems
 
-"Assign again" means `parallel-plan --reassign <task-id>` from the current base.
+"Assign again" means a new assignment from the current `parallel-plan` result.
 After the second failed attempt do the task yourself in this worktree.
 
 | Situation | Required behavior |
@@ -101,7 +114,6 @@ After the second failed attempt do the task yourself in this worktree.
 | `deferred` with `scope_overlap` on a running task | Wait: its worker still owns those files. They are released when that task is completed, or when you cancel it by removing its worktree and branch |
 | `PARALLEL_SCOPE_VIOLATION` | A commit touched another file, even if a later one undid it. Do not merge. Assign again within scope, or correct the plan first when the scope itself is wrong |
 | `PARALLEL_DISPATCH_STALE` | The goal, that task, its scope, or the base changed, or the result contains other commits; do not merge. Assign again |
-| `PARALLEL_WORKER_BRANCH_INVALID` | The branch is missing, is your own, or does not start from the assigned base. Recreate the worktree from `base_commit` before work begins |
 | `PARALLEL_RESULT_UNAVAILABLE` | Ask for the exact commit, or treat the worker as stopped |
 | `PARALLEL_DEPENDENCY_INCOMPLETE` | Complete the named prerequisites first |
 | Merge conflict | `git merge --abort`, then assign again or redo that task from the current base |

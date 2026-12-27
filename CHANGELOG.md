@@ -13,7 +13,8 @@
 - 有重要取捨時，提案可用 `### 決策紀錄` 記下選項、理由與決策者；一般小修改不需要。
 - 新增平行執行（#23）。你只需確認目標、不做的事與驗收條件一次，之後由 Agent 自行拆分任務，分派給多個 Agent 在各自的 worktree 進行，再逐項整合、驗證並寫入進度。沒有可用的 Agent 時照常逐項完成；想逐項進行時說明即可。
 - 新增 `approve --tasks-only`：目標與驗收條件都沒變時，Agent 可自行調整拆法並繼續；只要目標或驗收條件有任何改變，CLI 就會拒絕並要求使用者確認。
-- 新增 `register-worker`，讓 Orca 等工具用自己的分支名稱派工時，仍能追蹤進度、防止誤寫，並在中斷後恢復。`parallel-plan` 為每項任務提供可直接交給子任務 Agent 的完整說明，子任務 Agent 不需安裝 Skill。見 `docs/operations/orca.md`。
+- 使用 Orca 等工具派工時，子任務 Agent 不需安裝 Skill；啟動、等待、重試與恢復由該工具負責，本 Skill 只判斷哪些任務可進行並檢查結果。見 `docs/operations/orca.md`。
+- 只有互不相依的任務才能平行：需要同一個檔案，或用到對方產生的名稱、格式、行為，都必須列為前置。`parallel-plan --running` 傳入進行中的任務後，不會放行與它們共用檔案的新任務。
 - 在額外的 worktree 建立被 Git 忽略的提案時，`create` 會警告：移除該 worktree 會一併刪除提案。
 
 ### Changed

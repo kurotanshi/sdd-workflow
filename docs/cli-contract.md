@@ -16,8 +16,7 @@ sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
 sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST] [--use-this-worktree]
-sdd.py [--root PATH] [--json] parallel-plan SHORT_NAME [--reassign TASK_ID] [--worker-skill-sha256 DIGEST]
-sdd.py [--root PATH] [--json] register-worker SHORT_NAME TASK_ID --dispatch-id DIGEST --base COMMIT --branch NAME
+sdd.py [--root PATH] [--json] parallel-plan SHORT_NAME [--running TASK_ID ...] [--worker-skill-sha256 DIGEST]
 sdd.py [--root PATH] [--json] check-worker-result SHORT_NAME TASK_ID --dispatch-id DIGEST --base COMMIT --result COMMIT
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST [--confirmed-change-id ID]]
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest | --tasks-only]
@@ -297,11 +296,10 @@ turns this one error into a warning after the user chose this worktree.
 When this worktree has no `sdd/` or no such proposal, `other_worktrees` still
 names the ones that do.
 
-### `parallel-plan`, `register-worker`, and `check-worker-result`
+### `parallel-plan` and `check-worker-result`
 
-These commands never write proposal files and apply only to an approved proposal
-whose scope contains `### 平行執行`. Only `register-worker` writes anything, one
-local Git setting. `status` then
+Both commands are read-only and apply only to an approved proposal whose scope
+contains `### 平行執行`. `status` then
 adds `parallel_plan: true`; `handoff` always reports the field.
 
 The plan is read from the same projection that approval covers. It starts with
@@ -315,25 +313,17 @@ ordinary scope text. A draft with a malformed plan fails `validate` and
 `uncommitted_changes`, `no_parallel_batch`), all planned `tasks`, the `ready`
 batch with its `base_commit`, `branch`, and `dispatch_id`, the `deferred` tasks
 with the tasks they wait for, existing `worker_branches`, and `next_step`
-(`resolve_worker_results`, `assign_ready_tasks`, `wait_for_workers`, or
-`work_sequentially`). Each `ready` item has a `brief`: complete instructions for a
-worker that has neither the Skill nor the proposal. The branch name
+(`resolve_worker_results`, `assign_ready_tasks`, `wait_for_running_tasks`, or
+`work_sequentially`). `--running` names the unfinished tasks that already have a
+worker: they are left out of `ready`, and no task that shares their files is ready. The branch name
 carries the start of its `dispatch_id`, so each entry can be classified after an
 interruption as `not_delivered`, `delivered`, `merged_not_recorded`, `recorded`,
 `superseded`, or `stale`, with the values `check-worker-result` needs. Ready tasks have
 completed prerequisites and write scopes that do not overlap, compared without
-letter case. An unfinished task that already has a worker branch is not `ready`
-again, and keeps its scope reserved until it is completed or that branch is
-removed. `--reassign` offers such a task again from the current base; when the new
-branch starts from a later base, the earlier unmerged one becomes `superseded`. So
-do the other unmerged branches of a task once one of its results is merged.
-
-`register-worker` lets another tool choose the branch name. It checks that the
-assignment is current and that the local branch starts from exactly the assigned
-base, then stores `branch.<name>.sddworker` in the repository's local Git
-configuration. The branch is then listed, protected, and recovered like one with
-the returned name. Repeating it returns `ALREADY_APPLIED`. Git removes the setting
-with the branch; it is not shared with other clones.
+letter case. An unfinished task that already has a worker branch keeps its scope
+reserved until it is completed or that branch is removed. Once one result of a
+task is merged, its other unmerged branches are `superseded`. Only branches with
+the returned name are recognized; a tool that names its own keeps its own record.
 
 `dispatch_id` covers the change identity, the confirmed goal, the task text and
 its write scope, and the base commit. Progress on other tasks, or a different
@@ -376,10 +366,10 @@ completed history: it can never be withdrawn or reopened. Readers report
 | The proposal changed after the abandonment preflight the user confirmed, or `abandon` does not name its `change_id` | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
 | A `--tasks-only` approval would change the goal or approve a first proposal | `ERROR_GOAL_CONFIRMATION_REQUIRED` | `request_goal_confirmation` |
 | Git ignores a new proposal in a linked worktree, so removing that worktree deletes it (warning) | `PROPOSAL_LOST_WITH_WORKTREE` | `keep_proposal_outside_worktree` |
-| A worker branch is missing, is the coordinator's own, or starts from another commit | `PARALLEL_WORKER_BRANCH_INVALID` | `recreate_worker_branch` |
 | A parallel plan is malformed or names an unsafe scope | `PARALLEL_PLAN_INVALID` | `repair_parallel_plan` |
 | Planned tasks depend on each other in a cycle | `PARALLEL_DEPENDENCY_CYCLE` | `repair_parallel_plan` |
 | A planned task has unfinished prerequisites | `PARALLEL_DEPENDENCY_INCOMPLETE` | `complete_dependencies_first` |
+| `--running` names a completed or unknown task | `PARALLEL_TASK_NOT_RUNNING` | `correct_running_tasks` |
 | A worker reports another Skill package | `PARALLEL_WORKER_INCOMPATIBLE` | `exclude_worker` |
 | The goal, task, scope, base, or commit history no longer matches the assignment | `PARALLEL_DISPATCH_STALE` | `redispatch_task` |
 | A worker changed a path outside its scope | `PARALLEL_SCOPE_VIOLATION` | `redispatch_task` |

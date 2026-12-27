@@ -53,16 +53,14 @@ from .handoff import (
     progress_elsewhere,
     upstream_progress,
 )
+from .goal import require_same_goal, revision_scope
 from .parallel import (
     check_result,
     describe_plan,
     has_plan,
     parse_plan,
-    register_worker,
     require_coordinator,
     require_dependencies,
-    require_same_goal,
-    revision_scope,
 )
 from .transitions import (
     TransitionError,
@@ -333,13 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan = commands.add_parser("parallel-plan")
     plan.add_argument("short_name")
     plan.add_argument("--worker-skill-sha256")
-    plan.add_argument("--reassign", metavar="TASK_ID")
-    register = commands.add_parser("register-worker")
-    register.add_argument("short_name")
-    register.add_argument("task_id")
-    register.add_argument("--dispatch-id", required=True)
-    register.add_argument("--base", required=True)
-    register.add_argument("--branch", required=True)
+    plan.add_argument("--running", action="append", default=[], metavar="TASK_ID")
     result = commands.add_parser("check-worker-result")
     result.add_argument("short_name")
     result.add_argument("task_id")
@@ -639,7 +631,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         else:
             data["committed"] = False
         return CommandResult(command="repair-proposal-format", data=data)
-    if namespace.command in _PARALLEL_COMMANDS:
+    if namespace.command in {"parallel-plan", "check-worker-result"}:
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         require_coordinator(root.path)
         return _parallel_result(paths, namespace)
@@ -1062,7 +1054,6 @@ _PROPOSAL_MUTATIONS = frozenset({
     "accept", "withdraw-acceptance", "archive", "abandon",
 })
 _ARCHIVE_MUTATIONS = frozenset({"rebuild-index", "repair-archive-record"})
-_PARALLEL_COMMANDS = frozenset({"parallel-plan", "register-worker", "check-worker-result"})
 
 
 def _writes(namespace: argparse.Namespace) -> bool:
@@ -1076,7 +1067,7 @@ def _writes(namespace: argparse.Namespace) -> bool:
             or namespace.expected_proposal_sha256
         )
     return (
-        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create", "register-worker"}
+        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create"}
         and not getattr(namespace, "dry_run", False)
     )
 
@@ -1529,7 +1520,7 @@ _STAGED_WRITE_CODES = frozenset({
 
 
 def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> CommandResult:
-    """Plans, worker registration, and result checks; progress still uses complete-task."""
+    """Read-only plan and worker-result checks; progress still uses complete-task."""
 
     parsed = _parse_paths(paths)
     status = _status_result(paths, parsed)
@@ -1539,11 +1530,6 @@ def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> Com
     plan = parse_plan(model)
     if plan is not None and model.status == "approved":
         validate_attested_approval(paths, model)
-    if namespace.command == "register-worker":
-        return CommandResult(command=namespace.command, data=register_worker(
-            paths, model, plan, task_id=namespace.task_id, dispatch=namespace.dispatch_id,
-            base=namespace.base, branch=namespace.branch,
-        ))
     if namespace.command == "check-worker-result":
         data = check_result(
             paths, model, plan, task_id=namespace.task_id, dispatch=namespace.dispatch_id,
@@ -1557,7 +1543,7 @@ def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> Com
             "The worker uses a different Skill package",
         )
     return CommandResult(command=namespace.command, data={
-        **describe_plan(paths, model, plan, reassign=namespace.reassign),
+        **describe_plan(paths, model, plan, running=frozenset(namespace.running)),
         "required_worker_skill_sha256": handshake["skill_sha256"],
     })
 
@@ -2049,7 +2035,7 @@ def _command_hint(arguments: Sequence[str]) -> str:
             , "rebuild-index", "validate-index", "doctor"
             , "archive", "abandon", "repair-archive-record", "repair-proposal-format"
             , "create", "accept", "withdraw-acceptance", "handoff",
-            *_PARALLEL_COMMANDS,
+            "parallel-plan", "check-worker-result"
         }:
             return argument
     if "--version" in arguments:
@@ -2171,11 +2157,6 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             f"{result.data['short_name']}: {result.data['execution']} "
             f"ready={batch or '-'} reasons={reasons or '-'}\n"
         )
-    elif result.command == "register-worker" and result.ok:
-        stdout.write(
-            f"{result.data['short_name']}: {result.data['task_id']} "
-            f"registered on {result.data['branch']}\n"
-        )
     elif result.command == "check-worker-result" and result.ok:
         stdout.write(
             f"{result.data['task_id']}: in scope files={len(result.data['changed_paths'])} "
@@ -2248,8 +2229,6 @@ def _human_current_state(result: CommandResult) -> str:
         return str(data.get("state", "unknown"))
     if result.command == "parallel-plan":
         return f"{data['execution']} execution"
-    if result.command == "register-worker":
-        return "worker registered"
     if result.command == "check-worker-result":
         return "worker result matches its assignment"
     if result.command == "validate":

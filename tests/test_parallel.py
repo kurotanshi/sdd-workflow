@@ -103,6 +103,27 @@ class PlanTests(ParallelCase):
                 self.assertEqual(data["deferred"], [
                     {"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T1"]}])
 
+    def test_newly_ready_work_never_shares_files_with_running_work(self) -> None:
+        """An agent manager names its own branches, so only the caller knows what runs."""
+
+        self.start(
+            "- `T1`：前置 無；範圍 `a.txt`\n- `T2`：前置 `T1`；範圍 `shared.txt`\n"
+            "- `T3`：前置 無；範圍 `shared.txt`\n- `T4`：前置 `T1`；範圍 `d.txt`\n", count=4)
+        self.assertEqual([item["task_id"] for item in self.batch()["ready"]], ["T1", "T3"])
+        self.finish(1)
+        data = self.cli("parallel-plan", NAME, "--running", "T3")
+        self.assertEqual((data["next_step"], [item["task_id"] for item in data["ready"]]),
+                         ("assign_ready_tasks", ["T4"]))
+        self.assertEqual(data["deferred"], [
+            {"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T3"]}])
+        for wrong in ("T1", "T9"):
+            self.fails("PARALLEL_TASK_NOT_RUNNING", "parallel-plan", NAME, "--running", wrong)
+
+    def test_nothing_else_starts_while_all_remaining_work_must_wait(self) -> None:
+        self.start()
+        data = self.cli("parallel-plan", NAME, "--running", "T1", "--running", "T2")
+        self.assertEqual((data["next_step"], data["ready"]), ("wait_for_running_tasks", []))
+
     def test_unsafe_plans_cannot_be_approved(self) -> None:
         one = "- `T1`：前置 無；範圍 `a.txt`\n"
         cases = {
@@ -329,105 +350,8 @@ class WorkerResultTests(ParallelCase):
         code, handoff = invoke(self.root, ["handoff", NAME])
         self.assertEqual((code, handoff["data"]["completed_count"]), (1, 0), json.dumps(handoff))
         self.git("merge", "--abort")
-        waiting = self.batch()
-        self.assertEqual((waiting["next_step"], [row["task_id"] for row in waiting["ready"]]),
-                         ("resolve_worker_results", ["T2"]))
-        again = self.cli("parallel-plan", NAME, "--reassign", "T1")
-        fresh = next(row for row in again["ready"] if row["task_id"] == "T1")
-        self.assertEqual(again["next_step"], "assign_ready_tasks")
+        fresh = next(row for row in self.batch()["ready"] if row["task_id"] == "T1")
         self.assertNotEqual(fresh["dispatch_id"], item["dispatch_id"])
-        redone = self.worker(fresh, {"a.txt": "both\n"}, base=again["base_commit"])
-        self.assertEqual({row["branch"]: row["state"] for row in self.batch()["worker_branches"]},
-                         {item["branch"]: "superseded", fresh["branch"]: "delivered"})
-        self.check(fresh, redone, again["base_commit"])
-
-
-    def test_running_work_frees_slots_without_a_batch_barrier(self) -> None:
-        plan = self.start(
-            "- `T1`：前置 無；範圍 `a.txt`\n- `T2`：前置 無；範圍 `lib/`\n"
-            "- `T3`：前置 `T1`；範圍 `c.txt`\n- `T4`：前置 `T2`、`T3`；範圍 `d.txt`\n", count=4)
-        base, (first, second) = plan["base_commit"], plan["ready"]
-        for item in (first, second):
-            self.git("branch", item["branch"], base)
-        self.assertEqual((self.batch()["next_step"], self.batch()["ready"]),
-                         ("wait_for_workers", []))
-        result = self.worker(first, {"a.txt": "x"}, base=base)
-        self.assertEqual(self.batch()["next_step"], "resolve_worker_results")
-        self.git("merge", "--no-ff", "-m", "T1", result)
-        self.finish(1)
-        after = self.batch()
-        self.assertEqual(
-            (after["execution"], after["next_step"], [row["task_id"] for row in after["ready"]]),
-            ("parallel", "assign_ready_tasks", ["T3"]))
-
-    def test_brief_is_complete_without_the_skill_or_proposal(self) -> None:
-        item = self.start()["ready"][0]
-        for text in ("T1：建立輸出", "- a.txt", "新增一個輸出。", "- 情境：輸出存在",
-                     "- T2：建立輸出", self.git("rev-parse", "HEAD"), "do not edit `sdd/`"):
-            self.assertIn(text, item["brief"])
-        self.assertNotIn("平行執行", item["brief"])
-
-
-class OwnBranchNameTests(ParallelCase):
-    """A tool such as an agent manager may name the worker branch itself."""
-
-    def register(self, item: dict, branch: str, base: str) -> list[str]:
-        return ["register-worker", NAME, item["task_id"], "--dispatch-id", item["dispatch_id"],
-                "--base", base, "--branch", branch]
-
-    def tree(self, branch: str, base: str):
-        path = self.root.parent / branch.replace("/", "-")
-        self.git("worktree", "add", "-b", branch, str(path), base)
-        return path
-
-    def test_registered_branch_is_protected_recovered_and_integrated(self) -> None:
-        plan = self.start()
-        base, item = plan["base_commit"], plan["ready"][0]
-        tree = self.tree("someone/Fix.login-1", base)
-        before = content(self.root)
-        refs = self.git("for-each-ref")
-        first = self.cli(*self.register(item, "someone/Fix.login-1", base))
-        again = self.cli(*self.register(item, "refs/heads/someone/Fix.login-1", base))
-        self.assertEqual((first["result"], again["result"]), ("APPLIED", "ALREADY_APPLIED"))
-        self.assertEqual((content(self.root), self.git("for-each-ref")), (before, refs))
-        self.assertEqual([row["task_id"] for row in self.batch()["ready"]], ["T2"])
-        code, refused = invoke(tree, ["begin-revision", NAME, "--expected-snapshot", self.digest()])
-        self.assertEqual((code, refused["errors"][0]["code"]), (1, "PARALLEL_WORKER_WORKTREE"))
-        (tree / "a.txt").write_text("x\n")
-        self.git("add", "-A", cwd=tree)
-        self.git("commit", "-m", "work", cwd=tree)
-        row, = self.batch()["worker_branches"]
-        self.assertEqual((row["task_id"], row["state"], row["dispatch_id"], row["base_commit"]),
-                         ("T1", "delivered", item["dispatch_id"], base))
-        self.check(row, row["commit"], row["base_commit"])
-        self.git("merge", "--no-ff", "-m", "T1", row["commit"])
-        self.assertEqual(self.batch()["worker_branches"][0]["state"], "merged_not_recorded")
-        self.finish(1)
-        self.assertEqual(self.batch()["worker_branches"][0]["state"], "recorded")
-        self.git("worktree", "remove", str(tree))
-        self.git("branch", "-D", "someone/Fix.login-1")
-        self.assertEqual(self.batch()["worker_branches"], [])
-
-    def test_wrong_branches_are_refused_without_a_record(self) -> None:
-        plan = self.start()
-        base, item = plan["base_commit"], plan["ready"][0]
-        self.git("branch", "someone/from-main", "main")
-        for branch in ("someone/from-main", "feature", "missing", "--all"):
-            with self.subTest(branch=branch):
-                arguments = self.register(item, branch, base)
-                arguments[-2:] = [f"--branch={branch}"]
-                self.fails("PARALLEL_WORKER_BRANCH_INVALID", *arguments)
-        self.git("branch", "someone/good", base)
-        self.fails("PARALLEL_DISPATCH_STALE", *self.register(
-            {**item, "dispatch_id": "0" * 64}, "someone/good", base))
-        self.assertEqual(self.batch()["worker_branches"], [])
-
-    def test_registration_belongs_to_one_proposal(self) -> None:
-        plan = self.start()
-        self.tree("someone/w", plan["base_commit"])
-        self.cli(*self.register(plan["ready"][0], "someone/w", plan["base_commit"]))
-        self.author("other-change")
-        self.assertEqual(self.cli("parallel-plan", "other-change")["worker_branches"], [])
 
 
 class AgentOwnedSplitTests(ParallelCase):
@@ -461,7 +385,7 @@ class AgentOwnedSplitTests(ParallelCase):
         self.assertTrue(self.cli(*self.tasks_only())["tasks_only"])
         self.assertNotIn("revision_scope", self.status())
         self.assertEqual(self.check(second, running, base)["next_step"], "integrate")
-        self.assertEqual([row["task_id"] for row in self.batch()["ready"]], ["T1"])
+        self.assertEqual([row["state"] for row in self.batch()["worker_branches"]], ["delivered"])
 
     def test_a_large_goal_is_split_in_stages_after_one_confirmation(self) -> None:
         def rows(ordinals) -> str:

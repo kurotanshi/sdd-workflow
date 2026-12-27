@@ -21,7 +21,6 @@
     "accept",
     "withdraw-acceptance",
     "parallel-plan",
-    "register-worker",
     "check-worker-result",
     "handoff"
   ],
