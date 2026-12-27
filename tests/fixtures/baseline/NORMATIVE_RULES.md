@@ -21,7 +21,7 @@ This inventory identifies observable prose-era behavior that parser fixtures mus
 | `TASK-005` | Task checklist format and scanner | Any other list item in the scan region is invalid, including a Markdown link list item that is not a task. |
 | `TASK-006` | Task checklist format and scanner | Blank lines and non-list text are permitted in the scan region and do not affect task counts. |
 | `TASK-007` | Task checklist format and scanner | Every invalid list line is diagnosed; strict consumers stop rather than silently skipping it. |
-| `TASK-008` | Phase 1, step 5 / Proposal revisions | New proposals allow at most 10 tasks; revisions allow at most 10 unchecked tasks because checked tasks are retained history. |
+| `TASK-008` | Phase 1, step 5 / Proposal revisions | A proposal allows at most 10 unchecked tasks; checked tasks are retained history. Further work is split later by the Agent, not returned to the user. |
 | `ACCEPTANCE-001` | Phase 1, step 6 | Content after `## 驗收條件` is acceptance content and checkbox/list syntax there never contributes to task counts or task-format diagnostics. |
 | `LEGACY-001` | Phase 2, step 2 | A proposal without `## 狀態` remains readable as legacy but is unapproved for mutation. |
 | `LEGACY-002` | Task scanner / Abandonment preflight | Malformed task syntax remains readable for abandonment; counts are best-effort and explicitly unreliable instead of blocking preflight. |

@@ -40,7 +40,7 @@ from .approval import (
 from .change_record import ACTIVE, HISTORY, ChangeRecord, describe_change, scan_changes
 from .creation import create_change, require_unique_identity
 from .delivery import accept_change, withdraw_acceptance
-from .git_state import inspect_tracking, metadata_not_checked_out
+from .git_state import GitEvidenceError, GitRepository, inspect_tracking, metadata_not_checked_out
 from .handoff import (
     archived_change,
     fingerprint,
@@ -58,8 +58,11 @@ from .parallel import (
     describe_plan,
     has_plan,
     parse_plan,
+    register_worker,
     require_coordinator,
     require_dependencies,
+    require_same_goal,
+    revision_scope,
 )
 from .transitions import (
     TransitionError,
@@ -239,7 +242,9 @@ def build_parser() -> argparse.ArgumentParser:
     approve = commands.add_parser("approve")
     approve.add_argument("short_name")
     approve.add_argument("--expected-snapshot", required=True)
-    approve.add_argument("--establish-manifest", action="store_true")
+    approval = approve.add_mutually_exclusive_group()
+    approval.add_argument("--establish-manifest", action="store_true")
+    approval.add_argument("--tasks-only", action="store_true")
     revision = commands.add_parser("begin-revision")
     revision.add_argument("short_name")
     revision.add_argument("--expected-snapshot", required=True)
@@ -328,6 +333,13 @@ def build_parser() -> argparse.ArgumentParser:
     plan = commands.add_parser("parallel-plan")
     plan.add_argument("short_name")
     plan.add_argument("--worker-skill-sha256")
+    plan.add_argument("--reassign", metavar="TASK_ID")
+    register = commands.add_parser("register-worker")
+    register.add_argument("short_name")
+    register.add_argument("task_id")
+    register.add_argument("--dispatch-id", required=True)
+    register.add_argument("--base", required=True)
+    register.add_argument("--branch", required=True)
     result = commands.add_parser("check-worker-result")
     result.add_argument("short_name")
     result.add_argument("task_id")
@@ -627,7 +639,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         else:
             data["committed"] = False
         return CommandResult(command="repair-proposal-format", data=data)
-    if namespace.command in {"parallel-plan", "check-worker-result"}:
+    if namespace.command in _PARALLEL_COMMANDS:
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         require_coordinator(root.path)
         return _parallel_result(paths, namespace)
@@ -642,6 +654,10 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             # finishes with the meaning it started with.
             if not approval_started(paths, parsed.outcome.model):
                 parse_plan(parsed.outcome.model)
+            if namespace.tasks_only and parsed.snapshot.snapshot_digest == (
+                namespace.expected_snapshot
+            ):
+                require_same_goal(paths, parsed.outcome.model)
         transition = approve_proposal(
             paths,
             parsed.outcome.model,
@@ -658,6 +674,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
                 "result": transition.result,
                 "operation_id": transition.operation_id,
                 "established_manifest": namespace.establish_manifest,
+                "tasks_only": namespace.tasks_only,
                 "before_snapshot": transition.before_snapshot.to_dict(),
                 "after_snapshot": transition.after_snapshot.to_dict(),
             },
@@ -1045,6 +1062,7 @@ _PROPOSAL_MUTATIONS = frozenset({
     "accept", "withdraw-acceptance", "archive", "abandon",
 })
 _ARCHIVE_MUTATIONS = frozenset({"rebuild-index", "repair-archive-record"})
+_PARALLEL_COMMANDS = frozenset({"parallel-plan", "register-worker", "check-worker-result"})
 
 
 def _writes(namespace: argparse.Namespace) -> bool:
@@ -1058,7 +1076,7 @@ def _writes(namespace: argparse.Namespace) -> bool:
             or namespace.expected_proposal_sha256
         )
     return (
-        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create"}
+        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create", "register-worker"}
         and not getattr(namespace, "dry_run", False)
     )
 
@@ -1191,7 +1209,24 @@ def _creation_result(project_root: Path, short_name: str) -> CommandResult:
             "path": result.directory.relative_to(project_root).as_posix(),
             "missing_artifacts": list(result.missing_artifacts),
         },
+        warnings=_retention_warning(project_root, result.directory),
     )
+
+
+def _retention_warning(project_root: Path, directory: Path) -> tuple[CliIssue, ...]:
+    """Removing a linked worktree silently deletes the ignored files in it."""
+
+    try:
+        repository = GitRepository(project_root)
+        lost = repository.linked() and repository.ignores(directory / "proposal.md")
+    except GitEvidenceError:
+        return ()
+    return (CliIssue(
+        "PROPOSAL_LOST_WITH_WORKTREE", "keep_proposal_outside_worktree",
+        "Git ignores this proposal and this is an extra worktree: "
+        "removing the worktree deletes the proposal without a warning",
+        "warning",
+    ),) if lost else ()
 
 
 def _acceptance_result(command: str, paths: ProposalPaths, result: Any) -> CommandResult:
@@ -1385,6 +1420,9 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
     base.data["change"] = _change_data(record)
     if has_plan(model):
         base.data["parallel_plan"] = True
+    changed = revision_scope(paths, model) if model is not None else None
+    if changed is not None:
+        base.data["revision_scope"] = changed
     if paths.in_place:
         base.data.update(workflow=paths.workflow, path=paths.relative)
         if record.closed:
@@ -1491,7 +1529,7 @@ _STAGED_WRITE_CODES = frozenset({
 
 
 def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> CommandResult:
-    """Read-only plan and worker-result checks; progress still uses complete-task."""
+    """Plans, worker registration, and result checks; progress still uses complete-task."""
 
     parsed = _parse_paths(paths)
     status = _status_result(paths, parsed)
@@ -1501,6 +1539,11 @@ def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> Com
     plan = parse_plan(model)
     if plan is not None and model.status == "approved":
         validate_attested_approval(paths, model)
+    if namespace.command == "register-worker":
+        return CommandResult(command=namespace.command, data=register_worker(
+            paths, model, plan, task_id=namespace.task_id, dispatch=namespace.dispatch_id,
+            base=namespace.base, branch=namespace.branch,
+        ))
     if namespace.command == "check-worker-result":
         data = check_result(
             paths, model, plan, task_id=namespace.task_id, dispatch=namespace.dispatch_id,
@@ -1514,7 +1557,7 @@ def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> Com
             "The worker uses a different Skill package",
         )
     return CommandResult(command=namespace.command, data={
-        **describe_plan(paths, model, plan),
+        **describe_plan(paths, model, plan, reassign=namespace.reassign),
         "required_worker_skill_sha256": handshake["skill_sha256"],
     })
 
@@ -1717,6 +1760,7 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
                 state, operation=operation, blocked=bool(errors),
                 plan_changed={item.code for item in errors} == {"ERROR_APPROVED_PLAN_CHANGED"},
                 pending_tasks=bool(pending),
+                tasks_only=data.get("revision_scope") == "tasks",
                 candidate_changed=any(
                     item.code == "ACCEPTANCE_CANDIDATE_CHANGED" for item in warnings
                 ),
@@ -2005,7 +2049,7 @@ def _command_hint(arguments: Sequence[str]) -> str:
             , "rebuild-index", "validate-index", "doctor"
             , "archive", "abandon", "repair-archive-record", "repair-proposal-format"
             , "create", "accept", "withdraw-acceptance", "handoff",
-            "parallel-plan", "check-worker-result"
+            *_PARALLEL_COMMANDS,
         }:
             return argument
     if "--version" in arguments:
@@ -2127,6 +2171,11 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             f"{result.data['short_name']}: {result.data['execution']} "
             f"ready={batch or '-'} reasons={reasons or '-'}\n"
         )
+    elif result.command == "register-worker" and result.ok:
+        stdout.write(
+            f"{result.data['short_name']}: {result.data['task_id']} "
+            f"registered on {result.data['branch']}\n"
+        )
     elif result.command == "check-worker-result" and result.ok:
         stdout.write(
             f"{result.data['task_id']}: in scope files={len(result.data['changed_paths'])} "
@@ -2199,6 +2248,8 @@ def _human_current_state(result: CommandResult) -> str:
         return str(data.get("state", "unknown"))
     if result.command == "parallel-plan":
         return f"{data['execution']} execution"
+    if result.command == "register-worker":
+        return "worker registered"
     if result.command == "check-worker-result":
         return "worker result matches its assignment"
     if result.command == "validate":
@@ -2272,6 +2323,8 @@ def _human_next_action(result: CommandResult, action: str | None) -> str:
             ),
             None,
         )
+        if data.get("revision_scope") == "tasks":
+            return "approve the new task split with --tasks-only"
         if data.get("status") == "draft":
             return "approve after explicit user authorization"
         if next_task is not None:

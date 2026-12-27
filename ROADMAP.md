@@ -14,10 +14,10 @@
 | D2 驗收有效性 | 允許的路徑、內容差異與合法狀態轉換一起驗證 | 單靠路徑會把正常結案判成產品變更，也可能放過遭修改的 metadata。 |
 | D3 整合證據 | M1 先核對目標分支與已驗收版本的整合證據 | 證據不足時保留待確認。延後平台 API 與 patch-id，不讓查詢成為 CD 的前置條件。 |
 | D4 提案識別 | 目標為 `sdd/<short-name>/`、`metadata_version: 2` 與不可變 UUIDv4 | 維持 Markdown Schema v2。先通過 M0 舊 CLI 拒寫測試才啟用。ID 可識別同名衝突，不能消除 Git 路徑衝突。 |
-| D5 平行實作 | 延後到 M4 評估 | M2 只處理單一操作者換手，保持逐項驗證。 |
+| D5 平行實作 | 使用者只確認目標與驗收條件，Agent 自行拆分並平行進行 | 進度仍由單一協調者寫入，逐項整合驗證。目標改變時停下重新確認。 |
 | D6 歷史查詢 | M0 建立共用唯讀模型，M1 沿用 | 避免查詢、診斷及恢復對同一份資料作出不同判斷。 |
 
-**目前實作與目標的差距**。M0 與 M1 已在開發分支實作，包括平面路徑、不可變識別碼、可撤回驗收與唯讀完成判定。M2 的 `handoff`、`交接` 與 `接手` 已實作，並以 Claude Code 實測中斷恢復，見[測試報告](evals/reports/m2-takeover-claude.md)。M3 的決策紀錄與流程精簡也已實作，採用與未採用的項目見[決策紀錄](docs/decisions/2026-12-27-m3-process-trimming.md)。M4 的平行執行已實作且預設不啟用，見[決策紀錄](docs/decisions/2026-12-27-m4-parallel-execution.md)。Claude Code ↔ Codex 雙向換手與混合平行派工已實測，見[跨 Agent 報告](evals/reports/in-place-v2-cross-agent.md)。真實 GitHub PR 與 agy 的實測證據尚缺，發布用評估也尚未達標，見[交接文件](docs/operations/in-place-handoff.md)。保留既有資料，CLI 可即時推導的資訊不另要求 Agent 維護。
+**目前實作與目標的差距**。M0 與 M1 已實作，包括平面路徑、不可變識別碼、可撤回驗收與唯讀完成判定。M2 的 `handoff`、`交接` 與 `接手` 已實作，並以 Claude Code 實測中斷恢復，見[測試報告](evals/reports/m2-takeover-claude.md)。M3 的決策紀錄與流程精簡也已實作，採用與未採用的項目見[決策紀錄](docs/decisions/2026-12-27-m3-process-trimming.md)。M4 的平行執行已實作，見[決策紀錄](docs/decisions/2026-12-27-m4-parallel-execution.md)。之後依[議題 #23](https://github.com/kurotanshi/sdd-workflow/issues/23) 改為由 Agent 自行拆分，見[決策紀錄](docs/decisions/2026-12-27-agent-owned-task-split.md)。Claude Code ↔ Codex 雙向換手與混合平行派工已實測，見[跨 Agent 報告](evals/reports/in-place-v2-cross-agent.md)。真實 GitHub PR 與 agy 的實測證據尚缺，發布用評估也尚未達標，見[交接文件](docs/operations/in-place-handoff.md)。保留既有資料，CLI 可即時推導的資訊不另要求 Agent 維護。
 
 ## 新版 SDD 流程圖
 
@@ -223,7 +223,7 @@ P0 只要求 Claude Code ↔ Codex 兩個方向。agy 的四個方向列 P1，�
 
 ## M4　讓獨立任務安全平行執行
 
-現行流程仍逐項執行。平行模式需要獨立提案與核准，舊提案不自動加入。分派前核對每個 Worker 的工作流程與 CLI 能力，排除不相容的 Worker。沒有相容的 Worker 時由協調者循序執行。
+使用者確認目標、不做的事與驗收條件一次，之後的拆分、順序、平行與重派由 Agent 決定。只調整拆法不需重新確認，目標或驗收條件改變時一定停下。Worker 只需能在自己的 worktree 編輯與提交，不需安裝 Skill。沒有可用的 Worker 時由協調者循序執行。
 
 - 以穩定任務 ID 辨識相依、循環與修改範圍衝突。相依未解除或寫入範圍重疊時循序處理。
 - Worker 在隔離環境實作並提交驗證證據。Coordinator 整合後逐項驗證，獨占提案進度寫入，保留 snapshot 與 task digest 檢查。

@@ -1031,7 +1031,7 @@ class HandoffRegressions(InterruptionTests):
         tasks.write_text(tasks.read_text().replace("- [ ]", "- [ ] 另一項\n- [ ]"))
         data = self.ready()
         self.assertEqual((data["last_operation"]["state"], data["next_step"]),
-                         ("committed", "request_approval"))
+                         ("committed", "approve_tasks_revision"))
 
 
 class ParallelRegressions(ParallelCase):
@@ -1112,7 +1112,7 @@ class ParallelRegressions(ParallelCase):
                  self.worker(items["T1"], {"a.txt": "one\n"}, base=base))
         self.finish(1)
         batch = self.batch()
-        self.assertEqual([item["task_id"] for item in batch["ready"]], ["T3", "T4"])
+        self.assertEqual([item["task_id"] for item in batch["ready"]], ["T4"])
         self.assertEqual(batch["deferred"],
                          [{"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T3"]}])
         # Removing the assignment releases its files.

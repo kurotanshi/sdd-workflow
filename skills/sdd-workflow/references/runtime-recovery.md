@@ -11,6 +11,8 @@ terminal recovery, or doctor finding.
 | `create_or_select_proposal` | Stop; do not implicitly create/repair artifacts |
 | `refresh_status` | Rerun readonly status, explain stale evidence, and stop for renewed intent |
 | `begin_revision`, `begin_revision_and_reapprove` | Use the explicit revision flow |
+| `request_goal_confirmation` | Show `differences` as a goal change and ask for new `開始實作`; never retry with plain `approve` on your own |
+| `keep_proposal_outside_worktree` | Tell the user before this worktree is removed; move nothing by hand |
 | `establish_approval_manifest` | Require explicit canonical-plan reconfirmation |
 | `inspect_project_path`, `inspect_machine_metadata`, `inspect_managed_state_drift`, `inspect_archive_state` | Stop mutation and report observable evidence |
 | `use_supported_engine`, `upgrade_or_recreate_proposal`, `fix_artifact_format` | Stop and describe the compatible remediation |
@@ -37,7 +39,7 @@ terminal recovery, or doctor finding.
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
 | `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
 | `repair_parallel_plan` | Correct the draft's `### 平行執行` lines or task IDs; an approved plan needs revision |
-| `complete_dependencies_first`, `redispatch_task`, `recheck_worker_result`, `discard_worker_result`, `exclude_worker`, `use_coordinator_worktree` | Follow the problem table in the parallel execution reference |
+| `complete_dependencies_first`, `redispatch_task`, `recreate_worker_branch`, `recheck_worker_result`, `discard_worker_result`, `exclude_worker`, `use_coordinator_worktree` | Follow the problem table in the parallel execution reference |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -98,6 +100,7 @@ running even when this worktree is clean. Inspect each such worktree first.
 | `resume_operation` | Run `last_operation.resume` exactly: its command, the short name, then its arguments. The evidence proves an authorized write, so a failing `status` or an earlier confirmation from another conversation does not block it; `abandon` included. If it is refused, stop. Then rerun `handoff` |
 | `continue_task` | Review uncommitted changes for `next_task`, verify, then continue |
 | `request_approval` | Stop for `開始實作` |
+| `approve_tasks_revision` | The confirmed goal is unchanged; only its split was being revised. Finish it, `validate`, run `approve --tasks-only`, and continue. If anything shows that the user had asked for a goal change, complete that revision and ask instead |
 | `revise_and_reapprove` | Stop; use the explicit revision flow |
 | `request_acceptance`, `await_integration`, `rework_acceptance` | Follow the acceptance rules |
 | `stop` | Do not write; report every error and its action |

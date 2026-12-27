@@ -40,7 +40,7 @@ from .managed_state import (
     unauthorized_revision_drift,
 )
 from .model import CanonicalProposal
-from .parallel import WORKER_BRANCH_ROOT
+from .parallel import is_worker_branch
 from .scanner import scan_tasks
 from .snapshot import SnapshotManifest, build_snapshot
 from .task_identity import task_digest
@@ -402,10 +402,11 @@ def progress_elsewhere(
         return []
     tasks = paths.tasks.read_text("utf-8")
     here, open_here = _progress(tasks), _progress(tasks, completed=False)
-    prefix = GitRepository(paths.project_root).relative(paths.project_root)
+    repository = GitRepository(paths.project_root)
+    prefix = repository.relative(paths.project_root)
     ahead = []
     for item in worktrees:
-        if str(item["branch"]).startswith(WORKER_BRANCH_ROOT + "/"):
+        if is_worker_branch(repository, item["branch"]):
             continue
         directory = Path(item["path"]) / prefix / item["proposal"]
         try:
@@ -438,7 +439,7 @@ def approval_elsewhere(
     own = _approval(paths.directory)
     found = []
     for item in worktrees:
-        if str(item["branch"]).startswith(WORKER_BRANCH_ROOT + "/"):
+        if is_worker_branch(repository, item["branch"]):
             continue
         directory = Path(item["path"]) / prefix / item["proposal"]
         other = _approval(directory)
@@ -564,7 +565,7 @@ def other_worktrees(project_root: Path, short_name: str) -> list[dict[str, Any]]
 
 def next_step(
     state: str, *, operation: dict[str, Any] | None, blocked: bool, plan_changed: bool,
-    pending_tasks: bool, candidate_changed: bool,
+    pending_tasks: bool, candidate_changed: bool, tasks_only: bool = False,
 ) -> str:
     if plan_changed:
         return "revise_and_reapprove"
@@ -577,7 +578,8 @@ def next_step(
     if state == "accepted":
         return "rework_acceptance" if candidate_changed else "await_integration"
     if state == "draft":
-        return "request_approval"
+        # The user already confirmed this goal; only its split is being changed.
+        return "approve_tasks_revision" if tasks_only else "request_approval"
     if state != "approved":
         return "stop"
     return "continue_task" if pending_tasks else "request_acceptance"

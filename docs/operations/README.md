@@ -5,6 +5,7 @@ Maintainer-only testing and release references:
 - [`runtime.md`](../runtime.md) — runtime boundary and invocation
 - [`cli-contract.md`](../cli-contract.md) — public commands and JSON envelope
 - [`team-operations.md`](../team-operations.md) — ownership, handoff, and worktrees
+- [`orca.md`](orca.md) — using Orca to run the workers of one proposal
 - [`team-evidence.md`](../team-evidence.md) — opt-in aggregate trial evidence
 - [`recovery-drills.md`](../recovery-drills.md) — release failure-injection suites
 - [`conformance.md`](../conformance.md) — retained internal regression evidence

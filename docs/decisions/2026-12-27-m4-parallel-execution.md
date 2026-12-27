@@ -46,6 +46,9 @@ be integrated unnoticed, or sequential work can no longer finish the proposal.
 parallel execution rules; the format and checks above are technical decisions
 within that approval.
 
+The opt-in default and the rule that only the user starts a plan were later
+replaced by [agent-owned task splitting](2026-12-27-agent-owned-task-split.md).
+
 ## Rollback boundary
 Removing the commands needs no migration. Existing plans remain ordinary scope
 text, and their tasks can be completed sequentially by this or an earlier
