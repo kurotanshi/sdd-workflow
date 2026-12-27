@@ -64,8 +64,8 @@ In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally
 ## Acceptance and integration evidence
 
 `accept` changes only machine metadata; the canonical status stays `approved`.
-If its response is lost, rerun `status`: an `acceptance` in `data.change` with
-the same summary and head commit means it was recorded. Repeating identical
+If its response is lost, rerun `status`: a `data.change.acceptance` with the
+same `summary` and `head_commit` means it was recorded. Repeating identical
 arguments then returns `ALREADY_APPLIED`. After a withdrawal, an old request
 is rejected until it names the withdrawn ID with `--supersedes`; read the
 expected ID from `last_withdrawn_acceptance` and renew the user's acceptance
@@ -77,6 +77,8 @@ A pending integration is not an error. Explain each `delivery.reasons` value:
 | --- | --- |
 | `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
 | `unaccepted_changes_in_integration` | The commit that integrated it also carries files outside the acceptance |
+| `product_and_record_not_integrated_together` | The product and its acceptance record were each found, but never in one target version, for example after a revert |
+| `approval_evidence_missing_on_target` | The target has the acceptance but not every proposal file that proves it, such as `.sdd/approval-manifest.json`; add the missing files to the target |
 | `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
 | `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
 | `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |

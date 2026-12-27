@@ -101,7 +101,8 @@ After a successful `approve` or `complete-task`, the JSON result projects the co
 `in-place-v2` proposals use `metadata_version: 2`. It keeps the version 1 fields
 and adds `workflow`, `change_id`, and `origin` (short name, creation time, and
 create operation). `approval` is null until the first approval. Optional
-`acceptance` and `acceptance_history` hold revocable evidence, and `closure`
+`acceptance` and `acceptance_history` hold revocable evidence (including
+`record_tracked`, whether Git tracked this file at acceptance), and `closure`
 holds an abandonment or explicit local closure. Every transition preserves
 identity and history. `begin-revision` is refused while an acceptance is active.
 Version 1 metadata is never rewritten as version 2.

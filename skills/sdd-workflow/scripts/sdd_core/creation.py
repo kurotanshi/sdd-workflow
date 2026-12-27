@@ -25,6 +25,7 @@ from .discovery import (
     ProposalPaths,
     detect_workflow,
     fixed_root,
+    hidden_proposals,
     validate_short_name,
 )
 from .transitions import TransitionError, load_in_place_metadata
@@ -128,8 +129,11 @@ def _name_conflicts(sdd: Path, short_name: str) -> list[Path]:
     conflicts: list[Path] = []
     if not sdd.is_dir():
         return conflicts
-    if fixed_root(sdd) is not None and os.path.lexists(sdd / "changes" / short_name):
-        conflicts.append(sdd / "changes" / short_name)
+    nested = sdd / "changes" / short_name
+    if short_name in hidden_proposals(sdd) or (
+        fixed_root(sdd) is not None and os.path.lexists(nested)
+    ):
+        conflicts.append(nested)
     archive = sdd / "archive"
     if archive.is_dir():
         pattern = re.compile(rf"^\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(short_name)}(-abandoned)?$")

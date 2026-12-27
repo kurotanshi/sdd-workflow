@@ -116,4 +116,8 @@ For `in-place-v1` closure and for `in-place-v2` abandonment or local closure,
 stage closing metadata before replacing proposal status. Status replacement
 commits closure. There is no move or INDEX write. Only an exact retry matching
 the reconstructed source snapshot, operation, destination and summary can
-resume a staged write or report `ALREADY_APPLIED`.
+resume a staged write or report `ALREADY_APPLIED`. `--dry-run` never finishes an
+interrupted closure; it reports `OPERATION_STAGED` or `AMBIGUOUS_STATE`. An
+approval interrupted under v1.3.0 or later can be finished here; only the
+recorded writer version may differ. A draft edited after such an interruption is
+approved anew: an approval takes effect only with the status write.

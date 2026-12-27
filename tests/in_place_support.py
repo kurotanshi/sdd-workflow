@@ -93,6 +93,13 @@ class InPlaceCase(unittest.TestCase):
             "--expected-snapshot", status["snapshot"]["snapshot_digest"],
         )
 
+    def abandoning(self, name: str = NAME, root: Path | None = None) -> list[str]:
+        """Arguments that abandon exactly the proposal present now."""
+
+        status = self.status(name, root=root)
+        return ["abandon", name, "--expected-snapshot", status["snapshot"]["snapshot_digest"],
+                "--summary", "x"]
+
     def finished(self, name: str = NAME) -> str:
         change_id = self.author(name)
         self.approve(name)

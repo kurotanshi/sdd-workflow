@@ -407,11 +407,12 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         # A first proposal may create sdd/, but only under an explicit root.
         first = (Path.cwd() if cwd is None else Path(cwd)) / namespace.root
         if first.is_dir() and not (first / "sdd").exists():
-            _require_runtime_support(IN_PLACE_WORKFLOW)
+            _require_runtime_support()
             return _creation_result(first.resolve(), namespace.short_name)
     root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    if _writes(namespace):
+        _require_runtime_support()
     if namespace.command == "create":
-        _require_runtime_support(IN_PLACE_WORKFLOW)
         return _creation_result(root.path, namespace.short_name)
     if namespace.command in _PROPOSAL_MUTATIONS:
         _guard_mutation(root.path, namespace)
@@ -508,8 +509,8 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             exit_code=1 if errors else 0,
         )
     if namespace.command == "abandon-preflight":
-        parsed = _parse_one(root.path, namespace.short_name)
-        return _preflight_result(namespace.short_name, parsed)
+        paths = resolve_proposal_paths(root.path, namespace.short_name)
+        return _preflight_result(paths, _parse_paths(paths))
     if namespace.command == "repair-proposal-format":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         supplement = RecoverySupplement(
@@ -960,116 +961,12 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
                 f"Acceptance withdrawal does not apply to {paths.workflow} proposals",
             )
         withdrawn = withdraw_acceptance(
-            paths, parsed.outcome.model, load_in_place_metadata(paths), parsed.snapshot,
+            paths, parsed.outcome.model, load_in_place_metadata(paths),
             namespace.expected_acceptance, reason,
         )
         return _acceptance_result("withdraw-acceptance", paths, withdrawn)
-    if namespace.command == "archive":
-        summary = read_summary(inline=namespace.summary, file_path=namespace.summary_file)
-        retry = find_committed_terminal_retry(
-            root.path,
-            namespace.short_name,
-            "archive",
-            namespace.expected_snapshot,
-            summary,
-        )
-        if retry is not None:
-            return _terminal_commit_result("archive", namespace.short_name, retry)
-        paths = resolve_proposal_paths(root.path, namespace.short_name)
-        parsed = _parse_paths(paths)
-        if paths.in_place and namespace.dry_run:
-            fixed_record(paths)
-        staged = resume_staged_terminal_transition(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            "archive",
-            namespace.expected_snapshot,
-            summary,
-        ) if parsed.outcome.model is not None else None
-        if staged is not None:
-            return _terminal_commit_result("archive", namespace.short_name, staged)
-        base = _mutation_outcome_result("archive", namespace.short_name, parsed.outcome)
-        if not base.ok or parsed.outcome.model is None:
-            return base
-        validation = validate_archive(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            namespace.expected_snapshot,
-            summary,
-        )
-        if namespace.dry_run:
-            return CommandResult(
-                command="archive",
-                data={
-                    "short_name": namespace.short_name,
-                    "dry_run": True,
-                    "would_change": True,
-                    "before_snapshot": validation.before_snapshot.to_dict(),
-                    "after_snapshot": None,
-                    "predicted_changes": list(validation.predicted_changes()),
-                    "destination": validation.destination.as_posix(),
-                },
-            )
-        return _terminal_commit_result(
-            "archive",
-            namespace.short_name,
-            commit_terminal_transition(paths, parsed.outcome.model, validation),
-        )
-    if namespace.command == "abandon":
-        summary = read_summary(inline=namespace.summary, file_path=namespace.summary_file)
-        retry = find_committed_terminal_retry(
-            root.path,
-            namespace.short_name,
-            "abandon",
-            namespace.expected_snapshot,
-            summary,
-        )
-        if retry is not None:
-            return _terminal_commit_result("abandon", namespace.short_name, retry)
-        paths = resolve_proposal_paths(root.path, namespace.short_name)
-        parsed = _parse_paths(paths)
-        if paths.in_place and namespace.dry_run:
-            fixed_record(paths)
-        staged = resume_staged_terminal_transition(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            "abandon",
-            namespace.expected_snapshot,
-            summary,
-        ) if parsed.outcome.model is not None else None
-        if staged is not None:
-            return _terminal_commit_result("abandon", namespace.short_name, staged)
-        base = _mutation_outcome_result("abandon", namespace.short_name, parsed.outcome)
-        if not base.ok or parsed.outcome.model is None:
-            return base
-        validation = validate_abandon(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            namespace.expected_snapshot,
-            summary,
-        )
-        if namespace.dry_run:
-            return CommandResult(
-                command="abandon",
-                data={
-                    "short_name": namespace.short_name,
-                    "dry_run": True,
-                    "would_change": True,
-                    "before_snapshot": validation.before_snapshot.to_dict(),
-                    "after_snapshot": None,
-                    "predicted_changes": list(validation.predicted_changes()),
-                    "destination": validation.destination.as_posix(),
-                },
-            )
-        return _terminal_commit_result(
-            "abandon",
-            namespace.short_name,
-            commit_terminal_transition(paths, parsed.outcome.model, validation),
-        )
+    if namespace.command in {"archive", "abandon"}:
+        return _terminal_result(root.path, namespace)
     return _error_result(
         namespace.command,
         "ERROR_COMMAND_NOT_READY",
@@ -1083,6 +980,23 @@ _PROPOSAL_MUTATIONS = frozenset({
     "approve", "begin-revision", "complete-task", "repair-proposal-format",
     "accept", "withdraw-acceptance", "archive", "abandon",
 })
+_ARCHIVE_MUTATIONS = frozenset({"rebuild-index", "repair-archive-record"})
+
+
+def _writes(namespace: argparse.Namespace) -> bool:
+    """Whether this invocation may change files, not only its command name."""
+
+    if namespace.command == "repair-proposal-format":
+        return bool(namespace.apply or namespace.restore_operation)
+    if namespace.command == "repair-archive-record":
+        return bool(
+            namespace.restore_operation or namespace.terminal_status
+            or namespace.expected_proposal_sha256
+        )
+    return (
+        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create"}
+        and not getattr(namespace, "dry_run", False)
+    )
 
 
 def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
@@ -1103,7 +1017,6 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
         if not terminal and fixed_record(paths):
             raise _closed_error()
         return
-    _require_runtime_support(paths.workflow)
     metadata = load_in_place_metadata(paths)
     require_unique_identity(paths, metadata.change_id or "")
     if namespace.command == "archive" and not local_closure:
@@ -1115,6 +1028,10 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
     # Exact terminal retries stay available to archive and abandon.
     if not terminal and fixed_record(paths):
         raise _closed_error()
+
+
+def _terminal_summary(namespace: argparse.Namespace) -> str:
+    return read_summary(inline=namespace.summary, file_path=namespace.summary_file)
 
 
 def _closed_error() -> TransitionError:
@@ -1137,15 +1054,12 @@ def _runtime_support(workflow: str) -> dict[str, Any]:
     }
 
 
-def _require_runtime_support(workflow: str) -> None:
+def _require_runtime_support() -> None:
+    """Apply the same package rules as discovery before any workflow write."""
+
     findings = diagnose_runtime_package()
     if findings:
         raise TransitionError(findings[0].code, findings[0].action, findings[0].message)
-    if not _runtime_support(workflow)["supported"]:
-        raise TransitionError(
-            "RUNTIME_CAPABILITY_MISSING", "install_compatible_runtime",
-            f"This runtime cannot safely modify {workflow} proposals",
-        )
 
 
 def _scan_issues(diagnostics: Any) -> tuple[list[CliIssue], list[CliIssue]]:
@@ -1214,6 +1128,7 @@ def _change_data(record: ChangeRecord) -> dict[str, Any]:
         if metadata.acceptance is not None and record.delivery is not None:
             value["acceptance"] = {
                 "acceptance_id": metadata.acceptance["acceptance_id"],
+                "summary": metadata.acceptance["summary"],
                 "accepted_at": metadata.acceptance["accepted_at"],
                 "head_commit": metadata.acceptance["head_commit"],
                 "candidate": record.delivery["candidate"],
@@ -1362,11 +1277,7 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
         snapshot=parsed.snapshot,
     )
     model = parsed.outcome.model
-    record = describe_change(
-        paths,
-        snapshot=parsed.snapshot,
-        status=model.status if model is not None else None,
-    )
+    record = describe_change(paths)
     base.data["change"] = _change_data(record)
     if paths.in_place:
         base.data.update(workflow=paths.workflow, path=paths.relative)
@@ -1499,7 +1410,27 @@ def _issue_from_diagnostic(diagnostic: Diagnostic) -> CliIssue:
     )
 
 
-def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
+def _abandonment_blocker(record: ChangeRecord) -> CliIssue | None:
+    """A decision the user cannot make by confirming abandonment."""
+
+    if record.state == "accepted":
+        return CliIssue(
+            "ERROR_ACCEPTANCE_ACTIVE", "withdraw_acceptance",
+            "Withdraw the current acceptance before abandoning this change", "error",
+        )
+    if record.closed:
+        return CliIssue(
+            "ERROR_INVALID_SOURCE_STATE", "create_or_select_proposal",
+            f"This change is already {record.state}; it cannot be abandoned", "error",
+        )
+    return None
+
+
+def _preflight_result(
+    paths: ProposalPaths, parsed: ParsedProposal
+) -> CommandResult:
+    short_name = paths.directory.name
+    record = describe_change(paths)
     base = _outcome_result(
         "abandon-preflight",
         short_name,
@@ -1532,6 +1463,10 @@ def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
     data["completed_tasks"] = [
         task["text"] for task in data.get("tasks", []) if task["completed"]
     ]
+    data["change"] = record.identity()
+    blocker = _abandonment_blocker(record)
+    if blocker is not None:
+        errors.append(blocker)
     return CommandResult(
         command="abandon-preflight",
         data=data,
@@ -1555,6 +1490,47 @@ def _error_result(
         data={} if data is None else data,
         errors=(CliIssue(code, action, message, "error"),),
         exit_code=exit_code,
+    )
+
+
+def _terminal_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
+    command, short_name = namespace.command, namespace.short_name
+    summary = _terminal_summary(namespace)
+    retry = find_committed_terminal_retry(
+        project_root, short_name, command, namespace.expected_snapshot, summary
+    )
+    if retry is not None:
+        return _terminal_commit_result(command, short_name, retry)
+    paths = resolve_proposal_paths(project_root, short_name)
+    parsed = _parse_paths(paths)
+    model = parsed.outcome.model
+    if model is not None:
+        staged = resume_staged_terminal_transition(
+            paths, model, parsed.snapshot, command, namespace.expected_snapshot, summary,
+            dry_run=namespace.dry_run,
+        )
+        if staged is not None:
+            return _terminal_commit_result(command, short_name, staged)
+    base = _mutation_outcome_result(command, short_name, parsed.outcome)
+    if not base.ok or model is None:
+        return base
+    validate = validate_archive if command == "archive" else validate_abandon
+    validation = validate(paths, model, parsed.snapshot, namespace.expected_snapshot, summary)
+    if namespace.dry_run:
+        return CommandResult(
+            command=command,
+            data={
+                "short_name": short_name,
+                "dry_run": True,
+                "would_change": True,
+                "before_snapshot": validation.before_snapshot.to_dict(),
+                "after_snapshot": None,
+                "predicted_changes": list(validation.predicted_changes()),
+                "destination": validation.destination.as_posix(),
+            },
+        )
+    return _terminal_commit_result(
+        command, short_name, commit_terminal_transition(paths, model, validation)
     )
 
 
@@ -1697,7 +1673,13 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             stdout.write(f"proposal.md sha256: {snapshot['proposal_sha256']}\n")
             stdout.write(f"tasks.md sha256: {snapshot['tasks_sha256']}\n")
             stdout.write(f"snapshot digest: {snapshot['snapshot_digest']}\n")
-        stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
+        change_id = (result.data.get("change") or {}).get("change_id")
+        if change_id is not None:
+            stdout.write(f"change id: {change_id}\n")
+        if result.data.get("confirmation") != "matched" and all(
+            issue.code == "ABANDON_CONFIRMATION_STALE" for issue in result.errors
+        ):
+            stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
     elif result.command == "approve" and result.data:
         stdout.write(
             f"{result.data['short_name']}: approved "

@@ -210,7 +210,7 @@ fields to each readable candidate.
 | `path`, `workflow`, `change_id`, `state` | Identity and derived state: `draft`, `approved`, `accepted`, `completed`, `abandoned`, or `unknown`. `change_id` is null outside `in-place-v2`. |
 | `tracking` | Per-artifact Git tracking evidence and the aggregate `mode`: `tracked`, `ignored`, `untracked`, `tracked_but_ignored`, `mixed`, or `unknown`. Tracked does not mean pushed. |
 | `runtime` | Package-local consistency and required capabilities. `loaded_skill` is always `unknown`: a CLI cannot prove which Skill the host loaded. |
-| `acceptance` | Present while accepted: identity, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
+| `acceptance` | Present while accepted: identity, summary, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
 | `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, and `current_product` |
 | `last_withdrawn_acceptance` | Latest withdrawn ID and reason, or null |
 
@@ -222,16 +222,22 @@ covers the current result.
 Completion is derived on every read and never written. It requires a commit on
 the target's first-parent history whose content equals every accepted path,
 mode, and blob, and which carries no unaccepted product path. When the metadata
-file is tracked, the same acceptance record and proposal snapshot must also be
-on the target. Ancestry, branch names, file lists, and patch similarity are not
-evidence. Anything less stays `pending` with `reasons`:
+file was tracked at acceptance, that same commit must also carry the acceptance
+record, the approval manifest, and the proposal snapshot; untracking a file
+later does not waive this, and removing one from the target after the
+integration does not undo it. Ancestry, branch names, file lists, and patch
+similarity are not evidence. Anything less stays `pending` with `reasons`:
 `accepted_product_not_found`, `unaccepted_changes_in_integration`,
-`acceptance_record_missing_on_target`, `acceptance_record_conflict`,
+`product_and_record_not_integrated_together`,
+`acceptance_record_missing_on_target`, `approval_evidence_missing_on_target`,
+`acceptance_record_conflict`,
 `proposal_snapshot_changed`, `target_ref_unavailable`,
 `base_commit_unavailable`, `target_history_unavailable`, or `git_unavailable`.
 
 The CLI reads local refs without fetching (`remote_freshness: not_verified`).
 A later revert keeps the historical completion with `current_product: changed`.
+Where the revert also restored the proposal's own files, that branch follows those
+files: they again describe approved, undelivered work.
 
 Known conservative results: an accepted file that the target also changed in the
 meantime merges to different content, so the change stays pending. After a
@@ -246,6 +252,10 @@ Returns completed and abandoned records from every workflow in
 closed record, an unknown schema, or an unreadable archive makes the command exit
 `1` and names the actual path; other readable rows are still returned. An INDEX
 row without a directory is never reported as closed.
+
+A record edited after its change was integrated, locally or on the target, stays
+completed history: it can never be withdrawn or reopened. Readers report
+`AMBIGUOUS_STATE` until the record is restored from the integrating commit.
 
 ### Additional error actions
 

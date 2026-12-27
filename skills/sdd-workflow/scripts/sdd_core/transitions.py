@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from .active_metadata import UNAPPROVED, ActiveMetadata, parse_active_metadata, 
 from .approval import (
     APPROVAL_MODEL_VERSION,
     ApprovalDifference,
+    ApprovalManifestError,
     approval_manifest_sha256,
     compare_approval_manifests,
     parse_approval_manifest,
@@ -320,8 +322,10 @@ def complete_task(
     expected_snapshot: str,
     task_number: int,
     expected_task_digest: str,
+    *,
+    before_write: Callable[[], None] | None = None,
 ) -> TransitionResult:
-    operation_id = _complete_task_operation_id(
+    operation_id = complete_task_operation_id(
         expected_snapshot, task_number, expected_task_digest
     )
     retry = _retry_complete_task_if_proven(
@@ -350,6 +354,8 @@ def complete_task(
             "refresh_status",
             f"Task {task_number} is already completed without matching retry evidence",
         )
+    if before_write is not None:
+        before_write()
     after_tasks = tuple(
         replace(item, completed=True) if item.ordinal == task_number else item
         for item in model.tasks
@@ -539,13 +545,9 @@ def replace_status(data: bytes, expected: str, target: str) -> bytes:
         )
     index = values[0]
     line = lines[index]
-    ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-    prefix_length = len(line) - len(line.lstrip(" \t"))
-    prefix = line[:prefix_length]
-    content = line[prefix_length : len(line) - len(ending) if ending else len(line)]
-    trailing_length = len(content) - len(content.rstrip(" \t"))
-    trailing = content[len(content) - trailing_length :] if trailing_length else ""
-    lines[index] = f"{prefix}{target}{trailing}{ending}"
+    # Every other character stays, so the source bytes can be rebuilt exactly.
+    start = line.index(expected)
+    lines[index] = line[:start] + target + line[start + len(expected):]
     return "".join(lines).encode("utf-8")
 
 
@@ -697,31 +699,47 @@ def _prepare_approval_targets(
     if metadata_path.is_file() and not establish_manifest:
         staged = metadata_path.read_bytes()
         if (
-            staged != new_metadata_bytes
+            not _same_managed_write(staged, new_metadata_bytes)
             and parse_active_metadata(staged).approval_state == UNAPPROVED
         ):
-            # First approval of a managed draft; a staged manifest may only be
-            # this operation's own interrupted write.
-            if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
-                raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
+            # First approval of a managed draft. A manifest left by an interrupted
+            # attempt never took effect, so the current approval replaces it.
+            return
+    if not establish_manifest and not metadata_path.exists():
+        # Metadata is written before the status, so this approval never took effect.
+        # Only the completed tasks it saw still bind the next one.
+        completed = [item for item in model.tasks if item.completed]
+        staged_tasks = (
+            parse_approval_manifest(manifest_path.read_bytes()).tasks if completed else ()
+        )
+        if all(staged_tasks[item.ordinal - 1:item.ordinal] == (item.text,) for item in completed):
             return
     if not manifest_path.is_file() or not metadata_path.is_file():
         if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
             raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
-        if metadata_path.exists() and metadata_path.read_bytes() != new_metadata_bytes:
+        if metadata_path.exists() and not _same_managed_write(
+            metadata_path.read_bytes(), new_metadata_bytes
+        ):
             raise _metadata_mismatch("Staged metadata does not match this operation")
         return
     if (
         manifest_path.read_bytes() == new_manifest_bytes
-        and metadata_path.read_bytes() == new_metadata_bytes
+        and _same_managed_write(metadata_path.read_bytes(), new_metadata_bytes)
     ):
         return
     if establish_manifest:
         raise _metadata_mismatch("Baseline establishment cannot replace existing metadata")
-    old_manifest_bytes = manifest_path.read_bytes()
     old_metadata = parse_active_metadata(metadata_path.read_bytes())
-    if old_manifest_bytes != new_manifest_bytes:
-        _require_manifest_identity(old_metadata, old_manifest_bytes)
+    if (
+        old_metadata.operation_kind == "approve"
+        and old_metadata.approval_state == "active"
+        and old_metadata.attestation is not None
+    ):
+        # An approval interrupted before its status write, then edited as a draft.
+        # Completed tasks must still equal the ones that attempt recorded.
+        attempted = replace(model, status="approved")
+        if not unauthorized_revision_drift(old_metadata.attestation, attempted, old_metadata):
+            return
     if (
         old_metadata.approval_state != "invalidated"
         or not isinstance(old_metadata.revision, dict)
@@ -739,6 +757,63 @@ def _prepare_approval_targets(
         )
 
 
+def approval_started(paths: ProposalPaths, model: CanonicalProposal) -> bool:
+    """Whether exactly this text already entered an approval, perhaps in an older release."""
+
+    manifest = paths.directory / ".sdd/approval-manifest.json"
+    return manifest.is_file() and not manifest.is_symlink() and manifest.read_bytes() == (
+        serialize_approval_manifest(project_approval_manifest(model))
+    )
+
+
+def _same_managed_write(staged: bytes, expected: bytes) -> bool:
+    """Compare managed facts; the writer version is diagnostic only."""
+
+    if staged == expected:
+        return True
+    values = [parse_active_metadata(item).to_dict() for item in (staged, expected)]
+    for value in values:
+        value.pop("writer")
+    return values[0] == values[1]
+
+
+def pending_revision_proven(
+    paths: ProposalPaths, model: CanonicalProposal, metadata: ActiveMetadata
+) -> bool:
+    """Whether an exact begin-revision retry would accept this staged record."""
+
+    revision = metadata.revision
+    if not isinstance(revision, dict):
+        return False
+    source = str(revision.get("source_snapshot"))
+    try:
+        _, manifest_path, _ = _require_machine_files(paths.directory)
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = parse_approval_manifest(manifest_bytes)
+        _require_manifest_identity(metadata, manifest_bytes)
+        proposal = paths.proposal.read_bytes()
+        if model.status == "draft":
+            proposal = replace_status(proposal, "draft", "approved")
+    except (TransitionError, ApprovalManifestError):
+        return False
+    differences = [
+        item.to_dict() for item in compare_approval_manifests(
+            manifest,
+            project_approval_manifest(
+                model, approval_model_version=manifest.approval_model_version
+            ),
+        )
+    ]
+    return (
+        build_snapshot(proposal, paths.tasks.read_bytes()).snapshot_digest == source
+        and _matching_revision(
+            metadata,
+            _revision_operation_id(source, metadata.manifest_sha256, differences),
+            source, "pending",
+        )
+    )
+
+
 def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:
     payload = json.dumps(
         {
@@ -750,6 +825,10 @@ def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:
         separators=(",", ":"),
     ).encode("ascii")
     return hashlib.sha256(payload).hexdigest()
+
+
+def approve_operation_id(expected_snapshot: str, manifest_sha: str) -> str:
+    return _operation_id("approve", expected_snapshot, manifest_sha)
 
 
 def _revision_operation_id(
@@ -771,7 +850,7 @@ def _revision_operation_id(
     return hashlib.sha256(payload).hexdigest()
 
 
-def _complete_task_operation_id(
+def complete_task_operation_id(
     expected_snapshot: str, task_number: int, expected_digest: str
 ) -> str:
     payload = json.dumps(
