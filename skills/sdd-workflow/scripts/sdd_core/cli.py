@@ -1635,9 +1635,12 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
             "HANDOFF_EVIDENCE_MISSING", "transfer_proposal_evidence",
             "Proposal evidence is not available in this worktree: " + ", ".join(missing), "error",
         ))
+    change_id = (data.get("change") or {}).get("change_id")
     if paths.workflow == IN_PLACE_WORKFLOW:
         try:
-            require_unique_identity(paths, load_in_place_metadata(paths).change_id or "")
+            # An interrupted write has no readable status but keeps its identity.
+            change_id = load_in_place_metadata(paths).change_id
+            require_unique_identity(paths, change_id or "")
         except (TransitionError, ActiveMetadataError) as error:
             if error.code not in {item.code for item in errors}:
                 blockers.append(CliIssue(error.code, error.action, error.message, "error"))
@@ -1645,7 +1648,6 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
         source_status or (data.get("change") or {}).get("state") or data.get("status") or "unknown"
     )
     if state not in {"completed", "abandoned"} and model is not None:
-        change_id = (data.get("change") or {}).get("change_id")
         ahead = progress_elsewhere(paths, elsewhere, change_id)
         if ahead:
             blockers.append(CliIssue(

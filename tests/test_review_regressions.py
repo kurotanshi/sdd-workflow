@@ -191,17 +191,34 @@ class DeliveryRegressions(DeliveryCase):
 
     def test_completing_the_record_later_does_not_excuse_what_came_with_it(self) -> None:
         self.accepted()
-        manifest = f"sdd/{NAME}/.sdd/approval-manifest.json"
+        folder = f"sdd/{NAME}"
+        files = ["app.txt", "new.txt", f"{folder}/.sdd/metadata.json",
+                 f"{folder}/.sdd/approval-manifest.json", f"{folder}/proposal.md",
+                 f"{folder}/tasks.md"]
         self.git("switch", "main")
-        self.git("checkout", "feature", "--", "app.txt", "new.txt")
-        self.commit("product")
-        self.git("checkout", "feature", "--", "sdd")
-        self.git("rm", "-f", "-q", manifest)
-        (self.root / "extra.txt").write_text("unreviewed")
-        self.commit("record without its approval evidence")
-        self.git("checkout", "feature", "--", manifest)
-        self.commit("approval evidence")
-        self.assertEqual(self.change()["state"], "accepted")
+        for name in ("proposal.md", "tasks.md"):
+            (self.path / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.path / name).write_text("an older version\n")
+        self.commit("older proposal")
+        start = self.git("rev-parse", "HEAD")
+        # An unaccepted file taints whichever part it arrives with, in any order.
+        for order in (files, files[::-1]):
+            for tainted in order:
+                with self.subTest(first=order[0], tainted=tainted):
+                    self.git("reset", "--hard", start)
+                    for name in order:
+                        self.git("checkout", "feature", "--", name)
+                        if name == tainted:
+                            (self.root / "extra.txt").write_text("unreviewed")
+                        self.commit(name)
+                    self.assertEqual(self.change()["delivery"]["reasons"],
+                                     ["unaccepted_changes_in_integration"])
+        self.git("rm", "-q", "extra.txt")
+        self.git("rm", "-q", files[-1])
+        self.commit("remove both")
+        self.git("checkout", "feature", "--", files[-1])
+        self.commit("only accepted files remain")
+        self.assertEqual(self.change()["state"], "completed")
 
     def test_full_revert_keeps_the_completed_history(self) -> None:
         self.repository()
@@ -671,6 +688,25 @@ class HandoffRegressions(InterruptionTests):
         self.cli("begin-revision", NAME, "--expected-snapshot", digest, root=linked)
         self.blocked("HANDOFF_APPROVAL_DIVERGED")
 
+    def test_two_revisions_opened_from_the_same_approval_need_a_choice(self) -> None:
+        linked = self.linked()
+        self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
+        self.commit("revision opened")
+        tasks = self.path / "tasks.md"
+        tasks.write_text(tasks.read_text().replace("第一項", "新版第一項"))
+        self.approve()
+        self.commit("revised")
+        digest = self.status(root=linked)["snapshot"]["snapshot_digest"]
+        self.cli("begin-revision", NAME, "--expected-snapshot", digest, root=linked)
+        self.ready()
+        other = linked / "sdd" / NAME / "tasks.md"
+        other.write_text(other.read_text().replace("第一項", "另一個第一項"))
+        self.blocked("HANDOFF_APPROVAL_DIVERGED")
+        # An interrupted closure here must not hide the other scope either.
+        self.kill(1, self.abandoning())
+        self.assertEqual(self.blocked("HANDOFF_APPROVAL_DIVERGED")["next_step"], "stop")
+        self.assertEqual(self.ready("--use-this-worktree")["next_step"], "resume_operation")
+
     def test_open_revision_elsewhere_blocks_the_old_scope(self) -> None:
         linked = self.linked()
         self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
@@ -886,6 +922,7 @@ class ParallelRegressions(ParallelCase):
         plan = self.start()
         base, item = plan["base_commit"], plan["ready"][0]
         again = {**item, "branch": item["branch"] + "-2"}
+        item = {**item, "branch": item["branch"] + "-retry"}
         merged = self.worker(item, {"a.txt": "one\n"}, base=base)
         other = self.worker(again, {"a.txt": "two\n"}, base=base)
         self.git("merge", "--no-ff", "-m", "T1", merged)

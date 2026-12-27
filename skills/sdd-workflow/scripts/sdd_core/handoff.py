@@ -430,14 +430,16 @@ def approval_elsewhere(
             if not (own[0].approval_state, other[0].approval_state) == ("active", "invalidated"):
                 continue
         else:
-            # An open revision has its own metadata; the approval it left is older.
-            name = "metadata.json" if other[0].approval_state == "invalidated" else (
-                "approval-manifest.json"
+            # An open revision is known only with its text: opening one twice from
+            # the same approval writes the same metadata.
+            names = (
+                (".sdd/metadata.json", "proposal.md", "tasks.md")
+                if other[0].approval_state == "invalidated" else (".sdd/approval-manifest.json",)
             )
-            known = f"{repository.relative(paths.directory)}/.sdd/{name}"
-            blob = repository.text("hash-object", str(directory / ".sdd" / name))
+            known = [f"{repository.relative(paths.directory)}/{name}" for name in names]
+            blobs = {repository.text("hash-object", str(directory / name)) for name in names}
             head = repository.run("rev-parse", "--verify", "--quiet", "HEAD")
-            if head.returncode == 0 and blob in repository.history_blobs("HEAD", [known]):
+            if head.returncode == 0 and blobs <= repository.history_blobs("HEAD", known):
                 continue
             if own is not None and own[1] is not None:
                 differences = [
