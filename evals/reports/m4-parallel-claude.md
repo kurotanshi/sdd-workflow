@@ -1,6 +1,7 @@
 # M4 parallel execution trials with Claude Code
 
-Decision: **Claude Code trials pass; Codex and mixed-Agent work are not verified.**
+Decision: **Claude Code trials pass.** Codex and mixed workers are covered by the
+[cross-Agent report](in-place-v2-cross-agent.md).
 
 | Item | Value |
 | --- | --- |

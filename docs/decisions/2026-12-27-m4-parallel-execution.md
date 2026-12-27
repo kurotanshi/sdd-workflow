@@ -6,7 +6,7 @@
 ## Versions
 - Engine: `1.4.0`
 - Skill: the commit that adds this record
-- Environment: Claude Code 2.1.358 (`sonnet`), Linux. No usable Codex login was available.
+- Environment: Claude Code 2.1.358 (`sonnet`) and Codex CLI 0.180.0, Linux
 
 ## Question and gate
 Can independent tasks run in parallel while approval, per-task verification,
@@ -21,7 +21,8 @@ be integrated unnoticed, or sequential work can no longer finish the proposal.
 
 ## Observed evidence
 - Rules and failure cases: `tests/test_parallel.py`
-- Live trials: [`evals/reports/m4-parallel-claude.md`](../../evals/reports/m4-parallel-claude.md)
+- Live trials: [Claude Code](../../evals/reports/m4-parallel-claude.md),
+  [Codex and mixed workers](../../evals/reports/in-place-v2-cross-agent.md)
 - The first live trials found two gaps: a new coordinator could not recover the
   original assignment, and a worker worktree could record progress. Branch names
   now carry the assignment, and the CLI refuses proposal writes there.

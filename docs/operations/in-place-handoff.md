@@ -9,16 +9,16 @@ M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相�
 | [#18](https://github.com/kurotanshi/sdd-workflow/pull/18) | M0、M1 相容性與可撤回驗收 | `main` |
 | [#19](https://github.com/kurotanshi/sdd-workflow/pull/19) | M2 跨 Agent 接手 | #18 |
 | [#20](https://github.com/kurotanshi/sdd-workflow/pull/20) | M3 決策紀錄與流程精簡 | #19 |
-| M4 | 選用的平行執行 | #20 |
+| [#21](https://github.com/kurotanshi/sdd-workflow/pull/21) | M4 選用的平行執行 | #20 |
 
 依序合併。前一個 PR 合併後，把下一個 PR 的基底改為 `main`。
 
 ## 尚缺的證據
 
-- **P0**：Codex 的隔離評估，以及 Claude Code 與 Codex 的雙向換手。開發環境尚無可用的 Codex 登入。
+- **P0**：發布用的隔離評估。Claude Code 與 Codex 共 176 次執行沒有嚴重違規，但四輪都有偶發的不符合項目，未達發布條件。見[跨 Agent 報告](../../evals/reports/in-place-v2-cross-agent.md)。
 - **P0**：真實 GitHub PR 以一般合併、squash 與 rebase 合併後的完成判定。目前只在本機 Git 驗證。
 - **P1**：Antigravity（agy）的四個換手方向。
-- Claude Code 自審偶爾在輸出報告前就結束，見 [M3 報告](../../evals/reports/m3-process-claude.md)。
+- 已知的偶發問題：Claude Code 有時在輸出報告前就結束；Codex 有時輸出簡體中文，或未經授權就把驗收紀錄提交到功能分支。
 
 設計理由見 [Roadmap](../../ROADMAP.md)，行為契約見 [CLI 文件](../cli-contract.md#workflows-and-in-place-delivery)與[相容性文件](../compatibility.md#workflow-compatibility)。
 
@@ -54,6 +54,7 @@ M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相�
 - 驗收後目標分支也改了同一個檔案時，合併結果與驗收內容不同，會維持待確認。
 - rebase 合併時，驗收後追加的獨立 commit 在合併後可能無法辨識。合併前的 `status` 會提出警告。
 - CLI 只讀本機已有的 ref，不會自行 fetch。淺層複製缺少歷史時顯示待確認。
+- `.sdd/` 沒有簽出到工作目錄時，舊版 CLI 會把新提案當成一般草稿。升級所有 Agent，並保留 `.sdd/`。
 - CLI 無法證明宿主實際載入哪一份 Skill，因此 `loaded_skill` 一律是 `unknown`。
 
 ## 驗證方式
