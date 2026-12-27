@@ -38,6 +38,8 @@ All v2 proposals retain the v1 headings and lifecycle statuses:
 
 The five v1 headings remain required for every v2 type. `## 結論` is additionally required for research and rejected for other types. V2 rejects unknown level-two headings so that unmodelled semantics cannot silently bypass approval policy. Level-three or deeper content remains part of its containing known section.
 
+`### 平行執行` inside `## 要改什麼` is an optional plan read by newer runtimes. It is ordinary scope content for approval, comparison, and older runtimes, which work through the same tasks sequentially. It adds no schema field.
+
 No label, explicit-impact vocabulary, or type-specific required-section matrix is part of Schema v2.
 
 ## Canonical extensions

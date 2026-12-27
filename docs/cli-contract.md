@@ -16,6 +16,8 @@ sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
 sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST] [--use-this-worktree]
+sdd.py [--root PATH] [--json] parallel-plan SHORT_NAME [--worker-skill-sha256 DIGEST]
+sdd.py [--root PATH] [--json] check-worker-result SHORT_NAME TASK_ID --dispatch-id DIGEST --base COMMIT --result COMMIT
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST [--confirmed-change-id ID]]
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
@@ -285,6 +287,44 @@ turns this one error into a warning after the user chose this worktree.
 When this worktree has no `sdd/` or no such proposal, `other_worktrees` still
 names the ones that do.
 
+### `parallel-plan` and `check-worker-result`
+
+Both commands are read-only and apply only to an approved proposal whose scope
+contains `### 平行執行`. `status` then
+adds `parallel_plan: true`; `handoff` always reports the field.
+
+The plan is read from the same projection that approval covers. It starts with
+`### 平行執行` and contains at least one row that begins with a task ID. Then
+every line under it must be a plan row; without such a row the section is
+ordinary scope text. A draft with a malformed plan fails `validate` and
+`approve`. An approved plan also requires intact approval evidence.
+
+`parallel-plan` returns `execution` (`parallel` or `sequential`),
+`sequential_reasons` (`not_enabled`, `not_approved`, `git_unavailable`,
+`uncommitted_changes`, `no_parallel_batch`), all planned `tasks`, the `ready`
+batch with its `base_commit`, `branch`, and `dispatch_id`, the `deferred` tasks
+with the tasks they wait for, existing `worker_branches`, and `next_step`
+(`resolve_worker_results`, `assign_ready_tasks`, or `work_sequentially`). The branch name
+carries the start of its `dispatch_id`, so each entry can be classified after an
+interruption as `not_delivered`, `delivered`, `merged_not_recorded`, `recorded`,
+`superseded`, or `stale`, with the values `check-worker-result` needs. Ready tasks have
+completed prerequisites and write scopes that do not overlap, compared without
+letter case. An unfinished task that already has a worker branch keeps its scope
+reserved until it is completed or that branch is removed. Once one result of a
+task is merged, its other unmerged branches are `superseded`.
+
+`dispatch_id` covers the change identity, the approved scope, the task text, and
+the base commit. Progress on other tasks does not change it; approving different
+semantics does. Restoring exactly the same approved text makes the earlier
+assignment current again, because its instructions are then still correct.
+`check-worker-result` verifies that identity, commit ancestry, unfinished state,
+that no merge or other history was added after the base, that no other result of
+the task is already merged, and that every path changed, renamed, or deleted by
+any commit after the base is inside the scope, even when a later commit undid
+it. It returns
+`next_step: integrate`, or `verify_and_complete` when the commit is already
+merged. It does not judge whether the task is correct.
+
 ### `list --state history`
 
 Returns completed and abandoned records from every workflow in
@@ -312,6 +352,16 @@ completed history: it can never be withdrawn or reopened. Readers report
 | No interrupted closure holds a summary | `ERROR_STAGED_SUMMARY_UNAVAILABLE` | `refresh_status` |
 | Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
 | The proposal changed after the abandonment preflight the user confirmed, or `abandon` does not name its `change_id` | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
+| A parallel plan is malformed or names an unsafe scope | `PARALLEL_PLAN_INVALID` | `repair_parallel_plan` |
+| Planned tasks depend on each other in a cycle | `PARALLEL_DEPENDENCY_CYCLE` | `repair_parallel_plan` |
+| A planned task has unfinished prerequisites | `PARALLEL_DEPENDENCY_INCOMPLETE` | `complete_dependencies_first` |
+| A worker reports another Skill package | `PARALLEL_WORKER_INCOMPATIBLE` | `exclude_worker` |
+| The plan, task, base, or commit history no longer matches the assignment | `PARALLEL_DISPATCH_STALE` | `redispatch_task` |
+| A worker changed a path outside its scope | `PARALLEL_SCOPE_VIOLATION` | `redispatch_task` |
+| Another result of the same task is already merged | `PARALLEL_RESULT_SUPERSEDED` | `verify_integrated_result` |
+| A worker reports a task that is already completed | `PARALLEL_TASK_ALREADY_COMPLETED` | `discard_worker_result` |
+| Any managed write runs in a worker worktree | `PARALLEL_WORKER_WORKTREE` | `use_coordinator_worktree` |
+| The worker commit is missing or empty | `PARALLEL_RESULT_UNAVAILABLE` | `recheck_worker_result` |
 | The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
 | Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |

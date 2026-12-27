@@ -40,6 +40,7 @@ from .managed_state import (
     unauthorized_revision_drift,
 )
 from .model import CanonicalProposal
+from .parallel import WORKER_BRANCH_ROOT
 from .scanner import scan_tasks
 from .snapshot import SnapshotManifest, build_snapshot
 from .task_identity import task_digest
@@ -404,6 +405,8 @@ def progress_elsewhere(
     prefix = GitRepository(paths.project_root).relative(paths.project_root)
     ahead = []
     for item in worktrees:
+        if str(item["branch"]).startswith(WORKER_BRANCH_ROOT + "/"):
+            continue
         directory = Path(item["path"]) / prefix / item["proposal"]
         try:
             theirs = _progress((_checked_out(directory, "tasks.md") or b"").decode("utf-8"))
@@ -435,6 +438,8 @@ def approval_elsewhere(
     own = _approval(paths.directory)
     found = []
     for item in worktrees:
+        if str(item["branch"]).startswith(WORKER_BRANCH_ROOT + "/"):
+            continue
         directory = Path(item["path"]) / prefix / item["proposal"]
         other = _approval(directory)
         if (

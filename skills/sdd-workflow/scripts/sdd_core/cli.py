@@ -53,8 +53,17 @@ from .handoff import (
     progress_elsewhere,
     upstream_progress,
 )
+from .parallel import (
+    check_result,
+    describe_plan,
+    has_plan,
+    parse_plan,
+    require_coordinator,
+    require_dependencies,
+)
 from .transitions import (
     TransitionError,
+    approval_started,
     approve_proposal,
     begin_revision,
     complete_task,
@@ -87,7 +96,7 @@ from .terminal_transitions import (
     resume_staged_terminal_transition,
     validate_abandon,
     staged_summary,
-    validate_archive, fixed_record,
+    validate_archive, fixed_record, validate_attested_approval,
 )
 from .version import ENGINE_VERSION
 from .runtime_identity import (
@@ -316,6 +325,15 @@ def build_parser() -> argparse.ArgumentParser:
     withdraw.add_argument("short_name")
     withdraw.add_argument("--expected-acceptance", required=True)
     withdraw.add_argument("--reason", required=True)
+    plan = commands.add_parser("parallel-plan")
+    plan.add_argument("short_name")
+    plan.add_argument("--worker-skill-sha256")
+    result = commands.add_parser("check-worker-result")
+    result.add_argument("short_name")
+    result.add_argument("task_id")
+    result.add_argument("--dispatch-id", required=True)
+    result.add_argument("--base", required=True)
+    result.add_argument("--result", required=True)
     handoff = commands.add_parser("handoff")
     handoff.add_argument("short_name")
     handoff.add_argument("--expected-fingerprint")
@@ -431,6 +449,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         first = (Path.cwd() if cwd is None else Path(cwd)) / namespace.root
         if first.is_dir() and not (first / "sdd").exists():
             _require_runtime_support()
+            require_coordinator(first.resolve())
             return _creation_result(first.resolve(), namespace.short_name)
     try:
         root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
@@ -442,6 +461,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         return _handoff_not_found(namespace.short_name, error, start.resolve())
     if _writes(namespace):
         _require_runtime_support()
+        require_coordinator(root.path)
     if namespace.command == "create":
         return _creation_result(root.path, namespace.short_name)
     if namespace.command in _PROPOSAL_MUTATIONS:
@@ -455,7 +475,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
     if namespace.command == "validate" and not namespace.validate_all:
         parsed = _parse_one(root.path, namespace.short_name)
         outcome = parsed.outcome
-        result = _outcome_result("validate", namespace.short_name, outcome)
+        result = _validation_result(namespace.short_name, outcome)
         return CommandResult(
             command="validate",
             data={
@@ -480,7 +500,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
                 continue
             paths = record.paths
             outcome = _parse_paths(paths).outcome
-            item_result = _outcome_result("validate", paths.directory.name, outcome)
+            item_result = _validation_result(paths.directory.name, outcome)
             results.append(
                 {
                     "short_name": paths.directory.name,
@@ -607,12 +627,21 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         else:
             data["committed"] = False
         return CommandResult(command="repair-proposal-format", data=data)
+    if namespace.command in {"parallel-plan", "check-worker-result"}:
+        paths = resolve_proposal_paths(root.path, namespace.short_name)
+        require_coordinator(root.path)
+        return _parallel_result(paths, namespace)
     if namespace.command == "approve":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         parsed = _parse_paths(paths)
         base = _mutation_outcome_result("approve", namespace.short_name, parsed.outcome)
         if not base.ok or parsed.outcome.model is None:
             return base
+        if parsed.outcome.model.status == "draft":
+            # An approval that already started, perhaps under an earlier release,
+            # finishes with the meaning it started with.
+            if not approval_started(paths, parsed.outcome.model):
+                parse_plan(parsed.outcome.model)
         transition = approve_proposal(
             paths,
             parsed.outcome.model,
@@ -673,6 +702,9 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             namespace.expected_snapshot,
             namespace.task_number,
             namespace.expected_task_digest,
+            before_write=lambda: require_dependencies(
+                parse_plan(parsed.outcome.model), namespace.task_number
+            ),
         )
         return _mutation_result_with_status(
             "complete-task",
@@ -1121,6 +1153,19 @@ def _require_runtime_support() -> None:
         raise TransitionError(findings[0].code, findings[0].action, findings[0].message)
 
 
+def _validation_result(short_name: str, outcome: ParseOutcome) -> CommandResult:
+    result = _outcome_result("validate", short_name, outcome)
+    if result.ok and outcome.model is not None and outcome.model.status == "draft":
+        try:
+            parse_plan(outcome.model)
+        except TransitionError as error:
+            return replace(result, exit_code=1, errors=(
+                CliIssue(error.code, error.action, error.message, "error",
+                         path=f"{short_name}/proposal.md"),
+            ))
+    return result
+
+
 def _scan_issues(diagnostics: Any) -> tuple[list[CliIssue], list[CliIssue]]:
     issues = [
         CliIssue(item.code, item.action, item.message, item.severity, path=item.path)
@@ -1338,6 +1383,8 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
     model = parsed.outcome.model
     record = describe_change(paths)
     base.data["change"] = _change_data(record)
+    if has_plan(model):
+        base.data["parallel_plan"] = True
     if paths.in_place:
         base.data.update(workflow=paths.workflow, path=paths.relative)
         if record.closed:
@@ -1443,6 +1490,35 @@ _STAGED_WRITE_CODES = frozenset({
 })
 
 
+def _parallel_result(paths: ProposalPaths, namespace: argparse.Namespace) -> CommandResult:
+    """Read-only plan and worker-result checks; progress still uses complete-task."""
+
+    parsed = _parse_paths(paths)
+    status = _status_result(paths, parsed)
+    model = parsed.outcome.model
+    if not status.ok or model is None:
+        return replace(status, command=namespace.command)
+    plan = parse_plan(model)
+    if plan is not None and model.status == "approved":
+        validate_attested_approval(paths, model)
+    if namespace.command == "check-worker-result":
+        data = check_result(
+            paths, model, plan, task_id=namespace.task_id, dispatch=namespace.dispatch_id,
+            base=namespace.base, result=namespace.result,
+        )
+        return CommandResult(command=namespace.command, data=data)
+    handshake = runtime_handshake()
+    if namespace.worker_skill_sha256 not in {None, handshake["skill_sha256"]}:
+        raise TransitionError(
+            "PARALLEL_WORKER_INCOMPATIBLE", "exclude_worker",
+            "The worker uses a different Skill package",
+        )
+    return CommandResult(command=namespace.command, data={
+        **describe_plan(paths, model, plan),
+        "required_worker_skill_sha256": handshake["skill_sha256"],
+    })
+
+
 def _handoff_not_found(
     short_name: str, error: ProposalPathError | ProjectDiscoveryError, project_root: Path
 ) -> CommandResult:
@@ -1485,6 +1561,9 @@ def _handoff_write_blocker(
             code, _ACTION_BY_CODE[code],
             "This proposal is readable but does not support managed changes", "error",
         )
+    invalid = _validation_result(paths.directory.name, outcome).errors
+    if invalid and not (outcome.model is not None and approval_started(paths, outcome.model)):
+        return invalid[0]
     if outcome.model is not None and outcome.model.status in {"completed", "abandoned"}:
         return CliIssue(
             "AMBIGUOUS_STATE", "inspect_archive_state",
@@ -1536,6 +1615,10 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
         CliIssue(item.code, item.action, item.message, "error")
         for item in diagnose_runtime_package()
     ]
+    try:
+        require_coordinator(project_root)
+    except TransitionError as error:
+        blockers.append(CliIssue(error.code, error.action, error.message, "error"))
     if worktree["conflicted"]:
         blockers.append(CliIssue(
             "GIT_CONFLICT_UNRESOLVED", "resolve_git_conflict",
@@ -1623,6 +1706,7 @@ def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> Comman
             "path": paths.relative,
             "workflow": paths.workflow,
             "state": state,
+            "parallel_plan": has_plan(model),
             "change": change or None,
             "snapshot": parsed.snapshot.to_dict() if parsed.snapshot is not None else None,
             "completed_count": len(tasks) - len(pending),
@@ -1921,6 +2005,7 @@ def _command_hint(arguments: Sequence[str]) -> str:
             , "rebuild-index", "validate-index", "doctor"
             , "archive", "abandon", "repair-archive-record", "repair-proposal-format"
             , "create", "accept", "withdraw-acceptance", "handoff",
+            "parallel-plan", "check-worker-result"
         }:
             return argument
     if "--version" in arguments:
@@ -2035,6 +2120,18 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
                 f"destination={result.data['destination']}\n"
             )
 
+    elif result.command == "parallel-plan" and result.ok:
+        batch = ",".join(item["task_id"] for item in result.data["ready"])
+        reasons = ",".join(result.data["sequential_reasons"])
+        stdout.write(
+            f"{result.data['short_name']}: {result.data['execution']} "
+            f"ready={batch or '-'} reasons={reasons or '-'}\n"
+        )
+    elif result.command == "check-worker-result" and result.ok:
+        stdout.write(
+            f"{result.data['task_id']}: in scope files={len(result.data['changed_paths'])} "
+            f"next={result.data['next_step']}\n"
+        )
     elif result.command == "handoff" and "fingerprint" in result.data:
         stdout.write(
             f"{result.data['short_name']}: {result.data['state']} "
@@ -2100,6 +2197,10 @@ def _human_current_state(result: CommandResult) -> str:
         return "blocked"
     if result.command == "handoff":
         return str(data.get("state", "unknown"))
+    if result.command == "parallel-plan":
+        return f"{data['execution']} execution"
+    if result.command == "check-worker-result":
+        return "worker result matches its assignment"
     if result.command == "validate":
         return "valid"
     if result.command == "list":
@@ -2144,8 +2245,10 @@ def _human_next_action(result: CommandResult, action: str | None) -> str:
     data = result.data
     if action is not None:
         return action.replace("_", " ")
-    if result.command == "handoff":
+    if result.command in {"handoff", "check-worker-result"}:
         return str(data.get("next_step", "stop")).replace("_", " ")
+    if result.command == "parallel-plan":
+        return str(data["next_step"]).replace("_", " ")
     if result.command == "create":
         return "write " + " and ".join(data.get("missing_artifacts", [])) + ", then validate"
     if result.command == "accept":

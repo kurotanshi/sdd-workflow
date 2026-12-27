@@ -83,6 +83,7 @@ class SkillReductionTests(unittest.TestCase):
     def test_required_references_are_linked_without_new_instruction_files(self) -> None:
         text = SKILL.read_text(encoding="utf-8")
         expected = {
+            "parallel-execution.md",
             "proposal-authoring.md",
             "runtime-recovery.md",
             "self-review.md",

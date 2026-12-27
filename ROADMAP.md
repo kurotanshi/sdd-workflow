@@ -17,7 +17,7 @@
 | D5 平行實作 | 延後到 M4 評估 | M2 只處理單一操作者換手，保持逐項驗證。 |
 | D6 歷史查詢 | M0 建立共用唯讀模型，M1 沿用 | 避免查詢、診斷及恢復對同一份資料作出不同判斷。 |
 
-**目前實作與目標的差距**。M0 與 M1 已在開發分支實作，包括平面路徑、不可變識別碼、可撤回驗收與唯讀完成判定。M2 的 `handoff`、`交接` 與 `接手` 已實作，並以 Claude Code 實測中斷恢復，見[測試報告](evals/reports/m2-takeover-claude.md)。M3 的決策紀錄與流程精簡也已實作，採用與未採用的項目見[決策紀錄](docs/decisions/2026-12-27-m3-process-trimming.md)。真實 GitHub PR、Claude Code ↔ Codex 雙向換手與 agy 的實測證據尚缺，見[交接文件](docs/operations/in-place-handoff.md)。保留既有資料，CLI 可即時推導的資訊不另要求 Agent 維護。
+**目前實作與目標的差距**。M0 與 M1 已在開發分支實作，包括平面路徑、不可變識別碼、可撤回驗收與唯讀完成判定。M2 的 `handoff`、`交接` 與 `接手` 已實作，並以 Claude Code 實測中斷恢復，見[測試報告](evals/reports/m2-takeover-claude.md)。M3 的決策紀錄與流程精簡也已實作，採用與未採用的項目見[決策紀錄](docs/decisions/2026-12-27-m3-process-trimming.md)。M4 的平行執行已實作且預設不啟用，見[決策紀錄](docs/decisions/2026-12-27-m4-parallel-execution.md)。Claude Code ↔ Codex 雙向換手與混合平行派工已實測，見[跨 Agent 報告](evals/reports/in-place-v2-cross-agent.md)。真實 GitHub PR 與 agy 的實測證據尚缺，發布用評估也尚未達標，見[交接文件](docs/operations/in-place-handoff.md)。保留既有資料，CLI 可即時推導的資訊不另要求 Agent 維護。
 
 ## 新版 SDD 流程圖
 

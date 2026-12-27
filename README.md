@@ -80,6 +80,7 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 | **核准／實作** | `開始實作` / `實作` | 只對已核准 proposal 逐條實作與驗證 |
 | **修訂** | 說明需求變更 | 停止改碼，更新 proposal，等待重新核准 |
 | **換手** | `/sdd-workflow 交接 <短名稱>`<br>`/sdd-workflow 接手 <短名稱>` | 從專案資料重建進度，保留未提交修改；證據不足時停止寫入 |
+| **平行（選用）** | 提案時要求平行執行 | 預設不啟用；核准後由協調者分派獨立任務，逐項整合與驗證 |
 | **歸檔** | `歸檔 <短名稱>` | 只在可靠 task 全數完成且使用者驗收後歸檔 |
 | **放棄** | `放棄` / `取消提案`，再 `確認放棄 <短名稱>` | 先顯示唯讀 preflight；不復原程式碼或 Git |
 

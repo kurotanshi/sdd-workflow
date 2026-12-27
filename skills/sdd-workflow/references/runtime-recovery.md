@@ -36,6 +36,8 @@ terminal recovery, or doctor finding.
 | `use_current_evidence` | Discard the older summary and continue from the current result |
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
 | `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
+| `repair_parallel_plan` | Correct the draft's `### 平行執行` lines or task IDs; an approved plan needs revision |
+| `complete_dependencies_first`, `redispatch_task`, `recheck_worker_result`, `discard_worker_result`, `exclude_worker`, `use_coordinator_worktree` | Follow the problem table in the parallel execution reference |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -87,7 +89,9 @@ In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally
 cannot prove that the previous Agent stopped (`writer_activity: not_verified`).
 If the user has not said so and nothing shows an interruption, ask once.
 An approved proposal with no progress and no uncommitted task work is not a
-takeover: implement it without asking.
+takeover: implement it without asking. With `parallel_plan: true` that also
+requires no `worker_branches` in `parallel-plan`: a worker may still be
+running even when this worktree is clean. Inspect each such worktree first.
 
 | `next_step` | Required behavior |
 | --- | --- |

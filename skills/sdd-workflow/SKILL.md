@@ -21,7 +21,7 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - `data.change.workflow` from `status` selects the closing rules: `in-place-v2` (new proposals), `in-place-v1`, or `legacy`. Never convert a proposal between them.
 - Abandonment requires read-only preflight followed by exact `確認放棄 <short-name>`. It retains implementation and Git work.
 - Source-control rollback is outside SDD and never changes proposal state.
-- Do not create Git commits unless requested.
+- Do not create Git commits unless requested or authorized by an approved parallel plan.
 
 ## Phase selection
 
@@ -92,6 +92,8 @@ An authority split is a conflicting design decision: never rewrite it or return 
 Stop implementation and run `status`. If `data.change.state` is `accepted`, call `withdraw-acceptance` with the user's reason first. If approved, call `begin-revision` with its snapshot before editing prose. Change only agreed semantics, preserve checked task text and order, keep at most ten unchecked tasks, and use a new proposal for a materially different goal. Run `validate` and `status`, report retained completion and revised scope, then stop for new `開始實作`.
 
 ## Implementation
+
+Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first.
 
 1. Run fresh `status`; continue only from `approved`, or approve a draft when the command is `開始實作` and require successful `after_state`. Before approving, read any `### 決策紀錄`; a `待決定` that could change behavior, scope, or acceptance blocks approval until the user decides and the draft says so.
 2. Select the next unchecked canonical task and its acceptance conditions. Inspect the target files, related tests, and enough existing project patterns to make the smallest in-scope change. Consult official documentation only when correctness depends on a versioned dependency.

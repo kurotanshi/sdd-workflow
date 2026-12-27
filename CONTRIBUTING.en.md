@@ -146,7 +146,7 @@ transition evidence.
 | Managed-state drift | Attestation and doctor tests | Ordinary prose edits do not cause drift; status, checkbox, or metadata mismatch reports `OUT_OF_BAND_DRIFT` without claiming who changed it |
 | Schema v2 | Schema v2 fixtures, common-model, and research archive tests | New proposals declare a version; all six types parse; research conclusions reconstruct from archives; v1/legacy remain unmigrated and future versions fail closed |
 | Team/worktree boundary | CI contract, install matrix, worktree, and concurrency tests | One owner per proposal; distinct short names/worktrees do not contaminate each other; stale INDEX is detected and rebuilt |
-| Git behavior | Rule text present | No commit is created unless the user asks |
+| Git behavior | Rule text present | No commit without a user request. The one exception is a user's approval of a proposal with a parallel plan: the user is told first that it also authorizes commits on worker branches and local integration commits, never a push |
 | Output language | `SKILL.md` Reporting section states the rule | All user-facing reports, questions, and error explanations stay in Traditional Chinese; report tokens (第 N 條完成 / 全部完成 / 歸檔完成 / 已放棄) unchanged |
 
 ## Trigger syntax differences (reminder)

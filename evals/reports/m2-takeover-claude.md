@@ -1,6 +1,7 @@
 # M2 takeover trials with Claude Code
 
-Decision: **Claude Code → Claude Code verified; Claude Code ↔ Codex not verified.**
+Decision: **Claude Code → Claude Code verified.** Later trials cover both Codex
+directions; see the [cross-Agent report](in-place-v2-cross-agent.md).
 These are focused live trials, not an eval-spec release gate.
 
 | Item | Value |
@@ -29,5 +30,4 @@ sentence that denied completion, and the proposal case did not tell the isolated
 host where the Skill was. The first was re-read by hand against the recorded
 state; the second was corrected and run again.
 
-Codex could not run: the environment blocks `api.openai.com` and has no Codex
-sign-in. Both Codex directions therefore remain open P0 evidence.
+Codex could not run at this time.

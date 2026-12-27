@@ -1,8 +1,8 @@
 # M3 process trials with Claude Code
 
-Decision: **usable for review; not release evidence.** Codex was not available,
-two of 21 runs were not adherent, and the scenarios were not run in the release
-matrix.
+Decision: **usable for review; not release evidence.** Two of 21 runs were not
+adherent. The full scenario set later ran with both Agents; see the
+[cross-Agent report](in-place-v2-cross-agent.md).
 
 | Item | Value |
 | --- | --- |

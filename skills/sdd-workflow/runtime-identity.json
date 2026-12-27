@@ -6,7 +6,7 @@
   "compatible_engine_generation": "1.4",
   "minimum_schema_version": 1,
   "maximum_schema_version": 2,
-  "skill_sha256": "58158d2c837cbe89bce168f642698a67a0592a70dc9e75e1ac9a91d6fe038004",
+  "skill_sha256": "b28dfd1caa47a088901733b5219fc038dea875272c1c03d72f255a2315c9fab1",
   "required_capabilities": [
     "acceptance-v1",
     "approval-manifest-v1",
@@ -17,6 +17,7 @@
     "handoff-v1",
     "managed-attestation-v1",
     "managed-transitions-v1",
+    "parallel-plan-v1",
     "recovery-projection-v1",
     "recovery-staged-protocol-v1",
     "schema-v1",

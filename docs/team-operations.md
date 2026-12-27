@@ -29,6 +29,17 @@ Confirm that the previous operator has stopped; the CLI cannot prove it. On
 another machine only committed and pushed files are available. If approval
 evidence is ignored by Git, the receiver stops and names the missing files.
 
+## Optional parallel work
+
+The single-operator rule also covers parallel work: one coordinator writes the
+proposal, and workers write only product files on their own branches and
+worktrees. The mode applies only to a proposal whose approved scope contains a
+parallel plan. The CLI refuses every managed write from a worker branch, and
+rejects results outside the assigned files or for a different approved plan. A
+coordinator who takes over rebuilds the assignments from the worker branches
+with `parallel-plan`. Without a compatible worker the same proposal is
+completed sequentially.
+
 ## Conflicts and archives
 
 Resolve source-control conflicts before continuing proposal mutation. If two

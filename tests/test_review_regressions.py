@@ -14,6 +14,7 @@ from tests.in_place_support import NAME, PROPOSAL, TASKS, content
 from tests.legacy_runtime import extract_release
 from tests.test_delivery import DeliveryCase
 from tests.test_handoff import KILLED, HandoffCase, InterruptionTests
+from tests.test_parallel import ROWS, ParallelCase
 from tests.test_terminal_validation import ROOT, invoke
 
 from sdd_core import terminal_transitions
@@ -597,6 +598,22 @@ class HandoffRegressions(InterruptionTests):
                 (self.root / "sdd/archive").rmdir()
                 self.assertEqual(self.resume(self.ready())["result"], "APPLIED")
 
+    def test_older_prose_about_parallel_work_can_finish_its_approval(self) -> None:
+        arguments = self.prepare("approve", "legacy")
+        proposal = self.path / "proposal.md"
+        proposal.write_text(proposal.read_text().replace(
+            "新增一個輸出。", "新增一個輸出。\n\n### 平行執行\n- T1 與 T2 可同時執行。"
+        ))
+        arguments[-1] = self.digest()
+        entry = extract_release("v1.4.0", self.root.parent)
+        killed = subprocess.run(
+            [sys.executable, "-B", "-c", KILLED, str(entry.parent), "2",
+             "--root", str(self.root), "--json", *arguments], capture_output=True, check=False,
+        )
+        self.assertEqual(killed.returncode, 137, killed.stderr)
+        self.resume(self.ready())
+        self.assertFalse(self.ready()["parallel_plan"])
+
     def test_approval_interrupted_after_its_first_file_can_restart(self) -> None:
         for tag in ("v1.3.0", "v1.4.0"):
             for prose, edit in ((True, False), (False, True)):
@@ -1015,6 +1032,170 @@ class HandoffRegressions(InterruptionTests):
         data = self.ready()
         self.assertEqual((data["last_operation"]["state"], data["next_step"]),
                          ("committed", "request_approval"))
+
+
+class ParallelRegressions(ParallelCase):
+    def edit(self, before: str, after: str) -> None:
+        proposal = self.path / "proposal.md"
+        text = proposal.read_text()
+        self.assertIn(before, text)
+        proposal.write_text(text.replace(before, after))
+
+    def test_result_containing_a_merge_is_rejected(self) -> None:
+        plan = self.start()
+        base, (first, second) = plan["base_commit"], plan["ready"]
+        merged = self.worker(second, {"lib/b.txt": "done\n"}, base=base)
+        tree = self.root.parent / "first"
+        self.git("worktree", "add", "-b", first["branch"], str(tree), base)
+        self.git("merge", "--no-ff", "--no-edit", merged, cwd=tree)
+        self.git("restore", "--source", base, "--staged", "--worktree", ".", cwd=tree)
+        (tree / "a.txt").write_text("done\n")
+        self.git("add", "-A", cwd=tree)
+        self.git("commit", "-m", "T1", cwd=tree)
+        result = self.git("rev-parse", "HEAD", cwd=tree)
+        arguments = ["check-worker-result", NAME, "T1", "--dispatch-id", first["dispatch_id"],
+                     "--base", base, "--result", result]
+        self.assertEqual(invoke(self.root, arguments)[0], 1)
+
+    def test_worker_cannot_run_any_managed_write(self) -> None:
+        item = self.start()["ready"][0]
+        tree = self.root.parent / "w"
+        self.git("worktree", "add", "-b", item["branch"], str(tree), "HEAD")
+        status = self.status(root=tree)
+        complete = ["complete-task", NAME, "1", "--expected-snapshot",
+                    status["snapshot"]["snapshot_digest"], "--expected-task-digest",
+                    status["tasks"][0]["task_digest"]]
+        for arguments in (["create", "new"], ["rebuild-index"], complete):
+            self.assertEqual(invoke(tree, arguments)[0], 1, arguments)
+        with patch.dict(os.environ, PATH="/nonexistent"):
+            self.assertEqual(invoke(tree, complete)[0], 1)
+        self.assertEqual(self.git("status", "--porcelain", cwd=tree), "")
+
+    def test_only_one_result_of_a_task_is_integrated(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        first = self.worker(item, {"a.txt": "one\n"}, base=base)
+        again = {**item, "branch": item["branch"] + "-2"}
+        second = self.worker(again, {"a.txt": "two\n"}, base=base)
+        self.git("merge", "--no-ff", "-m", "T1", second)
+        batch = self.batch()
+        states = {row["branch"]: row["state"] for row in batch["worker_branches"]}
+        self.assertEqual(states, {item["branch"]: "superseded",
+                                  again["branch"]: "merged_not_recorded"})
+        self.assertEqual(batch["next_step"], "resolve_worker_results")
+        self.check(item, first, base, error="PARALLEL_RESULT_SUPERSEDED")
+        self.assertEqual(self.check(again, second, base)["next_step"], "verify_and_complete")
+
+    def test_worker_commit_after_its_merge_does_not_free_the_task(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        again = {**item, "branch": item["branch"] + "-2"}
+        item = {**item, "branch": item["branch"] + "-retry/2"}
+        merged = self.worker(item, {"a.txt": "one\n"}, base=base)
+        other = self.worker(again, {"a.txt": "two\n"}, base=base)
+        self.git("merge", "--no-ff", "-m", "T1", merged)
+        self.worker(item, {"a.txt": "later\n"}, base=merged)
+        rows = {row["branch"]: row for row in self.batch()["worker_branches"]}
+        self.assertEqual((rows[item["branch"]]["state"], rows[item["branch"]]["commit"]),
+                         ("merged_not_recorded", merged))
+        self.check(again, other, base, error="PARALLEL_RESULT_SUPERSEDED")
+
+    def test_running_worker_keeps_its_scope_in_the_next_batch(self) -> None:
+        plan = self.start(
+            "- `T1`：前置 無；範圍 `a.txt`\n- `T2`：前置 `T1`；範圍 `b.txt`\n"
+            "- `T3`：前置 無；範圍 `b.txt`\n- `T4`：前置 無；範圍 `c.txt`\n", count=4)
+        items = {item["task_id"]: item for item in plan["ready"]}
+        self.assertEqual(list(items), ["T1", "T3", "T4"])
+        base = plan["base_commit"]
+        self.git("branch", items["T3"]["branch"], base)
+        self.git("merge", "--no-ff", "-m", "T1",
+                 self.worker(items["T1"], {"a.txt": "one\n"}, base=base))
+        self.finish(1)
+        batch = self.batch()
+        self.assertEqual([item["task_id"] for item in batch["ready"]], ["T3", "T4"])
+        self.assertEqual(batch["deferred"],
+                         [{"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T3"]}])
+        # Removing the assignment releases its files.
+        self.git("branch", "-D", items["T3"]["branch"])
+        self.assertEqual([item["task_id"] for item in self.batch()["ready"]], ["T2", "T4"])
+
+    def test_scope_covers_every_commit_not_only_the_final_difference(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        tree = self.root.parent / "w"
+        self.git("worktree", "add", "-b", item["branch"], str(tree), base)
+        for name, action in (("outside.txt", "write"), ("a.txt", "write"), ("outside.txt", "rm")):
+            (tree / name).unlink() if action == "rm" else (tree / name).write_text("x\n")
+            self.git("add", "-A", cwd=tree)
+            self.git("commit", "-m", name, cwd=tree)
+        self.check(item, self.git("rev-parse", "HEAD", cwd=tree), base,
+                   error="PARALLEL_SCOPE_VIOLATION")
+
+    def test_delivered_result_comes_before_sequential_work(self) -> None:
+        plan = self.start()
+        base = plan["base_commit"]
+        self.assertEqual(plan["next_step"], "assign_ready_tasks")
+        for item, files in zip(plan["ready"], ({"a.txt": "1\n"}, {"lib/x.py": "2\n"})):
+            result = self.worker(item, files, base=base)
+            if item["task_id"] == "T1":
+                self.git("merge", "--no-ff", "-m", "T1", result)
+                self.finish(1)
+        batch = self.batch()
+        self.assertEqual((batch["execution"], batch["next_step"]),
+                         ("sequential", "resolve_worker_results"))
+
+    def test_handoff_in_a_worker_worktree_points_to_the_coordinator(self) -> None:
+        item = self.start()["ready"][0]
+        tree = self.root.parent / "w"
+        self.git("worktree", "add", "-b", item["branch"], str(tree), "HEAD")
+        code, result = invoke(tree, ["handoff", NAME])
+        self.assertEqual((code, codes(result), result["data"]["next_step"]),
+                         (1, ["PARALLEL_WORKER_WORKTREE"], "stop"))
+
+    def test_plan_is_read_from_the_approved_projection(self) -> None:
+        self.plan()
+        self.edit("### 平行執行", "- ### 平行執行")
+        self.approve()
+        self.commit("approved")
+        before = self.batch()["execution"]
+        self.edit("- ### 平行執行", "### 平行執行")
+        self.assertEqual(self.batch()["execution"], before)
+
+    def test_second_plan_heading_cannot_be_approved(self) -> None:
+        self.plan(ROWS + "\n### 決策紀錄\n說明\n### 平行執行\n- `T1`：前置 無；範圍 `sdd/`\n")
+        self.assertEqual(invoke(self.root, ["validate", NAME])[0], 1)
+        self.assertEqual(invoke(self.root, ["validate", "--all"])[0], 1)
+        self.assertEqual(
+            invoke(self.root, ["approve", NAME, "--expected-snapshot", self.digest()])[0], 1
+        )
+
+    def test_dispatch_is_bound_to_the_change_identity(self) -> None:
+        self.repository(ignored=True)
+        base = self.git("rev-parse", "HEAD")
+        first_root, dispatched = self.root, []
+        for index in range(2):
+            if index:
+                self.root = first_root.parent / "second"
+                self.path = self.root / "sdd" / NAME
+                self.git("worktree", "add", "-b", "second", str(self.root), base, cwd=first_root)
+            self.author()
+            self.write(ROWS, ("T1：", "T2：", "T3："))
+            self.approve()
+            dispatched.append(self.batch()["ready"][0]["dispatch_id"])
+        self.assertNotEqual(*dispatched)
+
+    def test_missing_approval_evidence_blocks_assignment(self) -> None:
+        self.start()
+        (self.path / ".sdd").rename(self.root.parent / "missing")
+        self.assertEqual(invoke(self.root, ["parallel-plan", NAME])[0], 1)
+
+    def test_stale_snapshot_wins_over_open_dependencies(self) -> None:
+        self.start()
+        status = self.status()
+        self.finish(1)
+        self.fails("ERROR_SNAPSHOT_MISMATCH", "complete-task", NAME, "3",
+                   "--expected-snapshot", status["snapshot"]["snapshot_digest"],
+                   "--expected-task-digest", status["tasks"][2]["task_digest"])
 
 
 if __name__ == "__main__":

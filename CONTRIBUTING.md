@@ -136,7 +136,7 @@ matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替�
 | Managed-state drift | attestation/doctor tests | 正常正文修改不造成 drift；status、checkbox 或 metadata 不符回報 `OUT_OF_BAND_DRIFT`，不得宣稱辨識修改者 |
 | Schema v2 | Schema v2 fixtures、common-model 與 research archive tests | 新提案含明確 version；六種類型可讀；研究結論可歸檔重建；v1/legacy 不 migration，future version fail closed |
 | 團隊／worktree 邊界 | CI contract、install matrix、worktree 與 concurrency tests | 同 proposal 維持單一 owner；不同 short name／worktree 不互相污染；stale INDEX 可偵測並重建 |
-| git 行為 | 規則文字存在 | 全程未經使用者要求不建立 commit |
+| git 行為 | 規則文字存在 | 未經使用者要求不建立 commit。唯一例外是使用者核准含平行計畫的提案：核准前須先說明，這項核准也授權 Worker 分支的 commit 與本機整合 commit；一律不含 push |
 | 輸出語言 | `SKILL.md` Reporting 節含明文規則 | 全程使用者面向回報、提問與錯誤說明為繁體中文；回報詞元（第 N 條完成／全部完成／歸檔完成／已放棄）不變 |
 
 ## 觸發語法差異（提醒）
