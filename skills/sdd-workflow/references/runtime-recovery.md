@@ -29,6 +29,10 @@ terminal recovery, or doctor finding.
 | `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
 | `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
 | `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
+| `resume_operation` | Follow Takeover evidence below; run only the reported command and arguments |
+| `use_current_evidence` | Discard the older summary and continue from the current result |
+| `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
+| `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -60,6 +64,32 @@ confirmation in a file.
 | Any other error | Stop according to stable action |
 
 In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally) close with a local status replacement and matching terminal metadata. Never rebuild INDEX to repair them. Retry an interrupted terminal write only with the original operation, summary and source snapshot. Stop on mismatched evidence.
+
+## Takeover evidence
+
+`handoff` rebuilds state from project files and Git and writes nothing. It
+cannot prove that the previous Agent stopped (`writer_activity: not_verified`).
+If the user has not said so and nothing shows an interruption, ask once.
+
+| `next_step` | Required behavior |
+| --- | --- |
+| `resume_operation` | Run `last_operation.resume` exactly: its command, the short name, then its arguments. It was already authorized. Then rerun `handoff` |
+| `continue_task` | Review uncommitted changes for `next_task`, verify, then continue |
+| `request_approval` | Stop for `開始實作` |
+| `revise_and_reapprove` | Stop; use the explicit revision flow |
+| `request_acceptance`, `await_integration`, `rework_acceptance` | Follow the acceptance rules |
+| `stop` | Do not write; report every error and its action |
+| `none` | The record is closed |
+
+`last_operation.state: committed` answers a lost response: do not repeat it.
+`unverified` means the evidence conflicts; do not guess. When the proposal is
+not found, check `other_worktrees` before creating anything.
+
+For another machine, `portability.other_machine: incomplete` lists what is not
+shared. Only committed and pushed data can move; never copy `.sdd` files by
+hand between diverged worktrees. When handing off, report in Traditional
+Chinese: proposal and progress, verified and unverified work, uncommitted
+paths, blockers, next step, worktree path and branch, and the fingerprint.
 
 ## Acceptance and integration evidence
 

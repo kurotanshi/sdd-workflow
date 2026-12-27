@@ -15,6 +15,7 @@ sdd.py [--root PATH] [--json] list --state active
 sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
+sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST]
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
@@ -238,6 +239,27 @@ meantime merges to different content, so the change stays pending. After a
 rebase merge that added an independent commit following acceptance, that commit
 may not be attributable afterwards; `candidate` reports it before the merge.
 
+### `handoff`
+
+Rebuilds takeover evidence from project files and Git, without writing or
+fetching. Data contains the proposal identity, state, snapshot, progress,
+`next_task`, `change`, and:
+
+| Field | Meaning |
+| --- | --- |
+| `last_operation` | Last managed write: `committed`, `staged`, or `unverified`; `task_ordinal` when it was a task completion. A staged write includes `resume`, the exact command and arguments that finish it. |
+| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `none`, or `stop` |
+| `worktree`, `other_worktrees` | Path, branch, head, and staged, unstaged, untracked, and conflicted paths; linked worktrees holding the same short name |
+| `portability` | Whether another machine could continue from the last fetched upstream, and what is missing |
+| `missing_evidence` | Proposal files that are deleted, or ignored by Git and absent here |
+| `runtime` | Version, Skill hash, and capabilities of the package that answered |
+| `verification`, `writer_activity` | Always `not_recorded` and `not_verified`; the CLI has no such evidence |
+| `fingerprint`, `summary_state` | Identity of the proposal bytes, Git position, and local edits; `current` or `stale` against `--expected-fingerprint` |
+
+A write is `staged` only when its stored operation identity can be recomputed
+from current bytes. Any error makes `next_step` `stop`, except a changed plan,
+which requires revision.
+
 ### `list --state history`
 
 Returns completed and abandoned records from every workflow in
@@ -251,6 +273,10 @@ row without a directory is never reported as closed.
 
 | Condition | Code | Action |
 | --- | --- | --- |
+| A recorded write was interrupted before commit (warning) | `OPERATION_STAGED` | `resume_operation` |
+| The project changed after a handoff summary (warning) | `HANDOFF_SUMMARY_STALE` | `use_current_evidence` |
+| Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
+| The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
 | Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |
 | Reserved proposal still lacks Markdown | `PROPOSAL_AUTHORING_INCOMPLETE` | `finish_proposal_authoring` |

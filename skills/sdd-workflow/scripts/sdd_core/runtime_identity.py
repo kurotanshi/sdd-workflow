@@ -27,6 +27,7 @@ CAPABILITIES = (
     "change-identity-v2",
     "change-records-v1",
     "doctor-v1",
+    "handoff-v1",
     "managed-attestation-v1",
     "managed-transitions-v1",
     "recovery-projection-v1",

@@ -321,7 +321,7 @@ def complete_task(
     task_number: int,
     expected_task_digest: str,
 ) -> TransitionResult:
-    operation_id = _complete_task_operation_id(
+    operation_id = complete_task_operation_id(
         expected_snapshot, task_number, expected_task_digest
     )
     retry = _retry_complete_task_if_proven(
@@ -752,6 +752,10 @@ def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def approve_operation_id(expected_snapshot: str, manifest_sha: str) -> str:
+    return _operation_id("approve", expected_snapshot, manifest_sha)
+
+
 def _revision_operation_id(
     expected_snapshot: str,
     manifest_sha: str,
@@ -771,7 +775,7 @@ def _revision_operation_id(
     return hashlib.sha256(payload).hexdigest()
 
 
-def _complete_task_operation_id(
+def complete_task_operation_id(
     expected_snapshot: str, task_number: int, expected_digest: str
 ) -> str:
     payload = json.dumps(

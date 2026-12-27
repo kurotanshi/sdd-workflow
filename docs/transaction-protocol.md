@@ -112,6 +112,11 @@ replacement is the commit point. The acceptance ID is derived from the snapshot,
 summary, target, commits, accepted content, and superseded ID. An identical
 request returns `ALREADY_APPLIED` while the accepted result is unchanged.
 
+`handoff` classifies an interrupted multi-file write without changing it. It
+recomputes the stored operation identity from current bytes and returns the exact
+retry only on a match. `tests/test_handoff.py` terminates each multi-file command
+at every write boundary, in both active workflows, and completes it that way.
+
 For `in-place-v1` closure and for `in-place-v2` abandonment or local closure,
 stage closing metadata before replacing proposal status. Status replacement
 commits closure. There is no move or INDEX write. Only an exact retry matching

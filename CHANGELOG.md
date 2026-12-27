@@ -9,6 +9,7 @@
 - 新增可撤回的驗收：`accept` 記錄已驗收的成果，`withdraw-acceptance` 可在同一張 PR 退回修正。合併後由目標分支內容唯讀判定完成，不需要額外的歸檔 commit 或 PR。
 - 沒有 PR 時，經使用者明確確認可用 `archive --local-closure` 在本機結案。
 - 新增 `list --state history`，一次列出新舊各種格式的已結案紀錄。`status` 與 `list` 附加提案識別、Git 追蹤狀態與整合證據。
+- 新增 `交接` 與 `接手`。接手的 Agent 用 `handoff` 從專案資料重建進度、未提交修改與中斷的寫入，不需要手寫交接文件。
 
 ### Fixed
 - 已結案紀錄缺少檔案或使用未知 Schema 時，`list --state history` 與 `doctor` 會指出實際路徑並回報失敗，不再顯示為沒有歷史。

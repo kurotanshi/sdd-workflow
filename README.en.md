@@ -81,14 +81,13 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
 | **Self-review** | `自審提案` | Review an existing proposal with concrete evidence; never approve or implement, and never rewrite approved content |
 | **Approve / Implement** | `開始實作` / `實作` | Implement and validate tasks only for an approved proposal |
 | **Revise** | State the requirement change | Stop code changes, update the proposal, and wait for reapproval |
+| **Hand off** | `交接 <short-name>` / `接手 <short-name>` | Rebuild progress from project data and keep uncommitted changes; stop writing when evidence is missing |
 | **Archive** | `歸檔 <short-name>` | Archive only after reliable task completion and user acceptance |
 | **Abandon** | `放棄` / `取消提案`, then <br>`確認放棄 <short-name>` | Show a read-only preflight first; never revert code or Git |
 
 - Invoke the workflow explicitly with `$sdd-workflow` or `/sdd-workflow`. The Skill does not expand its trigger surface for generic "analysis" or "cancel" requests.
 - A standalone `取消` only asks whether you mean a code/Git rollback or SDD proposal abandonment. Source-control rollback is a separate operation and never changes proposal state as a side effect.
 - The bundled CLI is authoritative for proposal state, task progress, snapshots, metadata, archives, and `INDEX.md`. Do not manually edit status, checkboxes, `.sdd` metadata, archive directories, or `INDEX.md`. Follow stable error `code` and `action` values; never use guessing or repeated commands to hide inconsistent state.
-
----
 
 ## Workflow Lifecycle
 

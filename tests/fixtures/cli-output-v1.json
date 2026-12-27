@@ -19,7 +19,8 @@
     "abandon",
     "create",
     "accept",
-    "withdraw-acceptance"
+    "withdraw-acceptance",
+    "handoff"
   ],
   "cases": [
     {
