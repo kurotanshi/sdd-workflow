@@ -159,6 +159,7 @@ when no transition was attempted.
 | Completed research lacks conclusion | `ERROR_RESEARCH_CONCLUSION_REQUIRED` | `complete_research_conclusion` |
 | Parsed status/checkbox/metadata differs from attestation | `OUT_OF_BAND_DRIFT` | `inspect_managed_state_drift` |
 | Matching retry evidence conflicts with current artifacts | `ERROR_TASK_RETRY_CONFLICT` | `inspect_managed_state_drift` |
+| Metadata tracked by Git is not checked out | `ERROR_MACHINE_METADATA_INVALID` | `inspect_machine_metadata` |
 | Approval metadata/Manifest missing or inconsistent | metadata-specific code | `establish_approval_manifest` / `inspect_machine_metadata` |
 | Repair target missing, unsafe, unsupported, or unreadable | `ERROR_RECOVERY_TARGET_INVALID` | `inspect_archive_state` |
 | Repair target already carries managed terminal evidence | `ERROR_RECOVERY_NOT_APPLICABLE` | `inspect_archive_state` |

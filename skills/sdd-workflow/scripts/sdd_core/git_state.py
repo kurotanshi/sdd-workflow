@@ -219,6 +219,20 @@ def inspect_tracking(paths: ProposalPaths) -> dict[str, Any]:
         return unknown
 
 
+def metadata_not_checked_out(paths: ProposalPaths) -> bool:
+    """Whether metadata is absent here only because it was deleted or left out."""
+
+    metadata = paths.directory / ".sdd/metadata.json"
+    if os.path.lexists(metadata):
+        return False
+    try:
+        return bool(GitRepository(paths.project_root).raw(
+            "--literal-pathspecs", "ls-files", "-z", "--", str(metadata)
+        ))
+    except GitEvidenceError:
+        return False
+
+
 def _remote_evidence(
     repository: GitRepository, names: dict[str, str], tracked: set[str], changed: set[str]
 ) -> str:
