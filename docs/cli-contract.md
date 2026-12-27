@@ -221,7 +221,9 @@ covers the current result.
 
 Completion is derived on every read and never written. It requires a commit on
 the target's first-parent history whose content equals every accepted path,
-mode, and blob, and which carries no unaccepted product path. When the metadata
+mode, and blob. A file that arrived in the same commit as any part of the product
+or its record, but was not accepted, blocks completion while it remains on the
+target. When the metadata
 file was tracked at acceptance, that same commit must also carry the acceptance
 record, the approval manifest, and the proposal snapshot; untracking a file
 later does not waive this, and removing one from the target after the

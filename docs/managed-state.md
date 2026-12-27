@@ -94,7 +94,7 @@ Attestation records the intended after projection, while authoritative Markdown 
 
 Validation precedence is: proven same-operation retry; otherwise snapshot CAS, metadata/Manifest identity and attestation, approved source state, ordinal/task digest, then Approval Manifest semantic equality. A read-only status call never upgrades weak evidence into a proven retry.
 
-After a successful `approve` or `complete-task`, the JSON result projects the committed canonical state as `after_state` and its first incomplete task as `next_task`. This removes a separate read-only status process between task completions without changing any integrity layer: the next mutation still requires and revalidates the exact returned snapshot, ordinal, and task digest. A lost response is retried with the identical original inputs so the operation ID can prove `ALREADY_APPLIED`; a new status must not replace those inputs for retry.
+After a successful `approve` or `complete-task`, the JSON result projects the committed canonical state as `after_state` and its first incomplete task as `next_task`. This removes a separate read-only status process between task completions without changing any integrity layer: the next mutation still requires and revalidates the exact returned snapshot, ordinal, and task digest. After a lost `approve` response, a fresh `status` shows whether it was recorded. A lost `complete-task` response is retried with the identical original inputs so the operation ID can prove `ALREADY_APPLIED`; a new status must not replace those inputs for retry.
 
 ## Metadata version 2
 

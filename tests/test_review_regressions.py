@@ -167,17 +167,34 @@ class DeliveryRegressions(DeliveryCase):
 
     def test_completing_the_record_later_does_not_excuse_what_came_with_it(self) -> None:
         self.accepted()
-        manifest = f"sdd/{NAME}/.sdd/approval-manifest.json"
+        folder = f"sdd/{NAME}"
+        files = ["app.txt", "new.txt", f"{folder}/.sdd/metadata.json",
+                 f"{folder}/.sdd/approval-manifest.json", f"{folder}/proposal.md",
+                 f"{folder}/tasks.md"]
         self.git("switch", "main")
-        self.git("checkout", "feature", "--", "app.txt", "new.txt")
-        self.commit("product")
-        self.git("checkout", "feature", "--", "sdd")
-        self.git("rm", "-f", "-q", manifest)
-        (self.root / "extra.txt").write_text("unreviewed")
-        self.commit("record without its approval evidence")
-        self.git("checkout", "feature", "--", manifest)
-        self.commit("approval evidence")
-        self.assertEqual(self.change()["state"], "accepted")
+        for name in ("proposal.md", "tasks.md"):
+            (self.path / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.path / name).write_text("an older version\n")
+        self.commit("older proposal")
+        start = self.git("rev-parse", "HEAD")
+        # An unaccepted file taints whichever part it arrives with, in any order.
+        for order in (files, files[::-1]):
+            for tainted in order:
+                with self.subTest(first=order[0], tainted=tainted):
+                    self.git("reset", "--hard", start)
+                    for name in order:
+                        self.git("checkout", "feature", "--", name)
+                        if name == tainted:
+                            (self.root / "extra.txt").write_text("unreviewed")
+                        self.commit(name)
+                    self.assertEqual(self.change()["delivery"]["reasons"],
+                                     ["unaccepted_changes_in_integration"])
+        self.git("rm", "-q", "extra.txt")
+        self.git("rm", "-q", files[-1])
+        self.commit("remove both")
+        self.git("checkout", "feature", "--", files[-1])
+        self.commit("only accepted files remain")
+        self.assertEqual(self.change()["state"], "completed")
 
     def test_full_revert_keeps_the_completed_history(self) -> None:
         self.repository()
