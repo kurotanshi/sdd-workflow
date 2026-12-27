@@ -540,13 +540,9 @@ def replace_status(data: bytes, expected: str, target: str) -> bytes:
         )
     index = values[0]
     line = lines[index]
-    ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-    prefix_length = len(line) - len(line.lstrip(" \t"))
-    prefix = line[:prefix_length]
-    content = line[prefix_length : len(line) - len(ending) if ending else len(line)]
-    trailing_length = len(content) - len(content.rstrip(" \t"))
-    trailing = content[len(content) - trailing_length :] if trailing_length else ""
-    lines[index] = f"{prefix}{target}{trailing}{ending}"
+    # Every other character stays, so the source bytes can be rebuilt exactly.
+    start = line.index(expected)
+    lines[index] = line[:start] + target + line[start + len(expected):]
     return "".join(lines).encode("utf-8")
 
 
@@ -701,11 +697,15 @@ def _prepare_approval_targets(
             not _same_managed_write(staged, new_metadata_bytes)
             and parse_active_metadata(staged).approval_state == UNAPPROVED
         ):
-            # First approval of a managed draft; a staged manifest may only be
-            # this operation's own interrupted write.
-            if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
-                raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
+            # First approval of a managed draft. A manifest left by an interrupted
+            # attempt never took effect, so the current approval replaces it.
             return
+    if (
+        not establish_manifest and not metadata_path.exists()
+        and not any(item.completed for item in model.tasks)
+    ):
+        # Metadata is written before the status, so this approval never took effect.
+        return
     if not manifest_path.is_file() or not metadata_path.is_file():
         if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
             raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
@@ -721,10 +721,17 @@ def _prepare_approval_targets(
         return
     if establish_manifest:
         raise _metadata_mismatch("Baseline establishment cannot replace existing metadata")
-    old_manifest_bytes = manifest_path.read_bytes()
     old_metadata = parse_active_metadata(metadata_path.read_bytes())
-    if old_manifest_bytes != new_manifest_bytes:
-        _require_manifest_identity(old_metadata, old_manifest_bytes)
+    if (
+        old_metadata.operation_kind == "approve"
+        and old_metadata.approval_state == "active"
+        and old_metadata.attestation is not None
+    ):
+        # An approval interrupted before its status write, then edited as a draft.
+        # Completed tasks must still equal the ones that attempt recorded.
+        attempted = replace(model, status="approved")
+        if not unauthorized_revision_drift(old_metadata.attestation, attempted, old_metadata):
+            return
     if (
         old_metadata.approval_state != "invalidated"
         or not isinstance(old_metadata.revision, dict)

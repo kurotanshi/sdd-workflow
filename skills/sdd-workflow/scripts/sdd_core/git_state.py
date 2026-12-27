@@ -82,7 +82,9 @@ class GitRepository:
 
     def diff(self, before: str, after: str) -> tuple[TreeEntry, ...]:
         fields = self.raw(
-            "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", before, after
+            "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
+            # Project settings may hide submodule changes from display, never from evidence.
+            "--ignore-submodules=none", before, after
         ).split(b"\0")
         entries = []
         for header, path in zip(fields[0::2], fields[1::2]):
@@ -126,12 +128,22 @@ class GitRepository:
             raise GitEvidenceError("target history is unavailable")
         return tuple(_decode(result.stdout).split())
 
+    def history_blobs(self, commit: str, paths: Iterable[str]) -> set[str]:
+        """Every object these paths ever pointed to in the history of a commit."""
+
+        listing = self.raw(
+            "--literal-pathspecs", "rev-list", "--objects", "--full-history", commit,
+            "--", *[str(self.top / item) for item in paths],
+        ).decode("utf-8", "surrogateescape")
+        return {row.split(" ", 1)[0] for row in listing.splitlines()}
+
     def worktree_changes(
         self, pathspecs: Iterable[str] = (), *, errors: str = "strict"
     ) -> tuple[tuple[str, str], ...]:
         output = self.raw(
             "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames",
-            "--untracked-files=all", "--", *[str(self.top / item) for item in pathspecs],
+            "--untracked-files=all", "--ignore-submodules=none",
+            "--", *[str(self.top / item) for item in pathspecs],
         )
         return tuple(
             (_decode(record[:2]), _decode(record[3:], errors))

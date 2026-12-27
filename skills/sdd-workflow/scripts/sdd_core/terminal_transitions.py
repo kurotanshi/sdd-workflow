@@ -30,7 +30,7 @@ from .discovery import (
     ProposalPaths,
     fixed_root,
 )
-from .managed_state import compare_attested_state
+from .managed_state import compare_attested_state, unauthorized_revision_drift
 from .model import CanonicalProposal
 from .snapshot import SnapshotManifest
 from .summary_input import fold_summary_for_index
@@ -259,14 +259,7 @@ def commit_terminal_transition(
         metadata = replace(metadata, attestation=create_attestation(after_model, metadata))
         metadata_bytes = serialize_active_metadata(metadata)
 
-    archive_root = validation.destination.parent
-    if archive_root.is_symlink() or (archive_root.exists() and not archive_root.is_dir()):
-        raise TransitionError(
-            "ERROR_ARCHIVE_PATH_INVALID",
-            "inspect_archive_state",
-            f"Archive root is not a safe directory: {archive_root}",
-        )
-    archive_root.mkdir(mode=0o755, exist_ok=True)
+    _prepare_archive_root(validation.destination.parent)
     if not validation.in_place and (validation.destination.exists() or validation.destination.is_symlink()):
         raise TransitionError(
             "ERROR_ARCHIVE_DESTINATION_COLLISION",
@@ -289,6 +282,16 @@ def commit_terminal_transition(
         replace_status(paths.proposal.read_bytes(), model.status or "", validation.terminal_status),
     )
     return _finish_terminal(paths.directory, validation, operation_id)
+
+
+def _prepare_archive_root(archive_root: Path) -> None:
+    if archive_root.is_symlink() or (archive_root.exists() and not archive_root.is_dir()):
+        raise TransitionError(
+            "ERROR_ARCHIVE_PATH_INVALID",
+            "inspect_archive_state",
+            f"Archive root is not a safe directory: {archive_root}",
+        )
+    archive_root.mkdir(mode=0o755, exist_ok=True)
 
 
 def _finish_terminal(
@@ -339,8 +342,14 @@ def resume_staged_terminal_transition(
     command: str,
     expected_snapshot: str,
     summary: str,
+    *,
+    dry_run: bool = False,
 ) -> TerminalCommitResult | None:
+    """Finish a proven interrupted closure. A dry run never does."""
+
     if paths.in_place:
+        if dry_run:
+            fixed_record(paths)
         return _resume_fixed(paths, model, current_snapshot, command, expected_snapshot, summary)
     metadata_path = paths.directory / ".sdd/metadata.json"
     if metadata_path.is_symlink() or not metadata_path.is_file():
@@ -360,6 +369,14 @@ def resume_staged_terminal_transition(
         raise _ambiguous("Staged terminal metadata does not prove the requested operation")
     if model.status == validation.source_status:
         _require_snapshot(current_snapshot, expected_snapshot)
+    if dry_run:
+        raise TransitionError(
+            "OPERATION_STAGED", "resume_operation",
+            "This closure already started; only its exact retry applies, not a preview",
+        )
+    # Git keeps no empty directory, so another clone may still lack the archive.
+    _prepare_archive_root(validation.destination.parent)
+    if model.status == validation.source_status:
         atomic_replace_bytes(
             paths.proposal,
             replace_status(
@@ -473,8 +490,10 @@ def find_committed_terminal_retry(
     short_name: str,
     command: str,
     expected_snapshot: str,
-    summary: str,
+    summary: str | None,
 ) -> TerminalCommitResult | None:
+    """Prove a moved closure; without a summary, the recorded one is reused."""
+
     sdd_root = project_root / "sdd"
     parent = fixed_root(sdd_root)
     if parent is not None and (parent / short_name).exists():
@@ -506,7 +525,7 @@ def find_committed_terminal_retry(
         if (
             terminal.get("terminal_status")
             == ("completed" if command == "archive" else "abandoned")
-            and terminal.get("summary") == summary
+            and (summary is None or terminal.get("summary") == summary)
             and terminal.get("destination_directory") == directory.name
             and isinstance(source_snapshot, dict)
             and source_snapshot.get("snapshot_digest") == expected_snapshot
@@ -526,12 +545,12 @@ def find_committed_terminal_retry(
                     terminal_status=terminal["terminal_status"],
                     archive_date=terminal["archive_date"],
                     destination=directory,
-                    summary=summary,
-                    index_summary=fold_summary_for_index(summary),
+                    summary=terminal["summary"],
+                    index_summary=fold_summary_for_index(terminal["summary"]),
                     before_snapshot=snapshot,
                     metadata=None,
                 )
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 continue
             if operation.get("operation_id") == _terminal_operation_id(validation):
                 matches.append((directory, terminal))
@@ -555,8 +574,8 @@ def find_committed_terminal_retry(
         terminal_status=terminal["terminal_status"],
         archive_date=terminal["archive_date"],
         destination=directory,
-        summary=summary,
-        index_summary=fold_summary_for_index(summary),
+        summary=terminal["summary"],
+        index_summary=fold_summary_for_index(terminal["summary"]),
         before_snapshot=snapshot,
         metadata=None,
     )
@@ -662,7 +681,7 @@ def _validate_draft_abandonment(
             "inspect_managed_state_drift",
             "Draft status is not backed by an authorized open revision",
         )
-    drift = compare_attested_state(metadata.attestation, model, metadata)
+    drift = unauthorized_revision_drift(metadata.attestation, model, metadata)
     if drift:
         raise TransitionError(
             "OUT_OF_BAND_DRIFT",

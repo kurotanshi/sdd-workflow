@@ -26,6 +26,7 @@ from .discovery import (
     detect_workflow,
     fixed_root,
     has_artifacts,
+    hidden_proposals,
     list_proposal_paths,
     resolve_proposal_paths,
 )
@@ -147,6 +148,12 @@ def describe_change(paths: ProposalPaths) -> ChangeRecord:
             )
         delivery = evaluate_delivery(paths, metadata, snapshot)
         integrated = delivery["delivery"]["state"] == "integrated"
+        if integrated and delivery["delivery"]["reasons"]:
+            raise TransitionError(
+                "AMBIGUOUS_STATE", "inspect_machine_metadata",
+                "The change is integrated, but this copy of its record was edited; restore "
+                f"it from {metadata.acceptance['target_ref']}: {paths.directory}",
+            )
         if integrated:
             # Completed history needs the same local evidence that acceptance did.
             validate_attested_approval(paths, model)
@@ -191,7 +198,10 @@ def scan_changes(project_root: Path) -> ChangeScan:
                 f"Symlinks are unsupported for proposal paths: {child}",
             ))
             continue
-        if not has_artifacts(child):
+        if not has_artifacts(child) and not (
+            # Leftover machine files make this a proposal that hides its children.
+            relative == "sdd/changes" and hidden_proposals(sdd)
+        ):
             continue
         nested = child.parent != sdd
         in_place = in_place or nested or _claims_in_place(child)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ from .managed_state import (
 )
 from .model import CanonicalProposal
 from .parallel import WORKER_BRANCH_ROOT
+from .scanner import scan_tasks
 from .snapshot import SnapshotManifest, build_snapshot
 from .task_identity import task_digest
 from .terminal_transitions import fixed_record, verify_staged_closure
@@ -46,7 +47,7 @@ from .transitions import (
 
 
 _REPORTED_PATHS = 20
-_TASK = re.compile(r"^- \[([x ])\] (.+?)\r?$", re.MULTILINE)
+_DECISIONS = frozenset({"accept", "withdraw-acceptance"})
 _CONFLICT_CODES = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
 
 
@@ -329,8 +330,10 @@ def portability(tracking: dict[str, Any], worktree: dict[str, Any]) -> dict[str,
             "reasons": reasons}
 
 
-def _progress(tasks: str, state: str = "x") -> set[str]:
-    return {task_digest(item) for mark, item in _TASK.findall(tasks) if mark == state}
+def _progress(tasks: str, *, completed: bool = True) -> Counter[str]:
+    return Counter(
+        task_digest(item.text) for item in scan_tasks(tasks).tasks if item.completed is completed
+    )
 
 
 def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
@@ -340,12 +343,27 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
         return False
     try:
         repository = GitRepository(paths.project_root)
+        proposal, tasks = repository.relative(paths.proposal), repository.relative(paths.tasks)
+        names = [f"{repository.relative(paths.directory)}/{name}" for name in ARTIFACT_NAMES]
+        theirs = repository.entries("@{upstream}", names)
         if not worktree["unpushed_commits"]:
-            names = [f"{repository.relative(paths.directory)}/{name}" for name in ARTIFACT_NAMES]
-            return repository.entries("@{upstream}", names) != repository.entries("HEAD", names)
-        # Diverged history may only be rebased; missing completed tasks are not.
-        tasks = repository.blob("@{upstream}", repository.relative(paths.tasks)) or b""
-        return not _progress(tasks.decode("utf-8")) <= _progress(paths.tasks.read_text("utf-8"))
+            return theirs != repository.entries("HEAD", names)
+        # Diverged history may only be rebased, which keeps every earlier version
+        # of these files. A version never seen here is work done elsewhere.
+        if theirs[proposal].oid is None:
+            shared = repository.text("merge-base", "HEAD", "@{upstream}")
+            return repository.entries(shared, [proposal])[proposal].oid is not None
+        known = repository.history_blobs("HEAD", names)
+        unknown = {name for name, item in theirs.items() if item.oid and item.oid not in known}
+        if proposal in unknown:
+            return True
+        if unknown:
+            metadata = repository.relative(paths.directory / ".sdd/metadata.json")
+            raw = repository.blob("@{upstream}", metadata)
+            if raw is not None and parse_active_metadata(raw).operation_kind in _DECISIONS:
+                return True
+        theirs_done = _progress((repository.blob("@{upstream}", tasks) or b"").decode("utf-8"))
+        return bool(theirs_done - _progress(paths.tasks.read_text("utf-8")))
     except (GitEvidenceError, ValueError):
         return False
 
@@ -358,7 +376,7 @@ def progress_elsewhere(
     if not worktrees:
         return []
     tasks = paths.tasks.read_text("utf-8")
-    here, open_here = _progress(tasks), _progress(tasks, " ")
+    here, open_here = _progress(tasks), _progress(tasks, completed=False)
     prefix = GitRepository(paths.project_root).relative(paths.project_root)
     ahead = []
     for item in worktrees:

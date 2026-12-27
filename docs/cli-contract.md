@@ -280,8 +280,8 @@ contains `### 平行執行`. `status` then
 adds `parallel_plan: true`; `handoff` always reports the field.
 
 The plan is read from the same projection that approval covers. It starts with
-`### 平行執行` and contains at least one row that begins with a task ID; other
-text under that heading is ordinary scope text. A draft with a malformed plan
+`### 平行執行` and contains at least one row that begins with a task ID. Then every line under it
+must be a plan row; without such a row the section is ordinary scope text. A draft with a malformed plan
 fails `validate` and `approve`. An approved plan also requires intact approval
 evidence.
 
@@ -313,6 +313,9 @@ Returns completed and abandoned records from every workflow in
 closed record, an unknown schema, or an unreadable archive makes the command exit
 `1` and names the actual path; other readable rows are still returned. An INDEX
 row without a directory is never reported as closed.
+
+A record edited after its change was integrated stays completed history, but the
+readers report `AMBIGUOUS_STATE` until the local copy is restored from the target.
 
 ### Additional error actions
 

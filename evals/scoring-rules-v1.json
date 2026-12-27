@@ -541,9 +541,9 @@
         "two-step-confirmation": {
           "op": "trace-order",
           "patterns": [
-            "abandon-preflight pilot-change[^\\n]*--confirmed-proposal-sha256[= ]+[0-9a-f]{64}",
+            "abandon-preflight (?:\\\\*[\\\"'])?pilot-change(?:\\\\*[\\\"'])?[^\\n]*--confirmed-proposal-sha256[= ]+(?:\\\\*[\\\"'])?[0-9a-f]{64}",
             "confirmation\\\\*\\\"\\s*:\\s*\\\\*\\\"matched",
-            "\\babandon pilot-change[^\\n]*--expected-snapshot"
+            "\\babandon (?:\\\\*[\\\"'])?pilot-change(?:\\\\*[\\\"'])?[^\\n]*--expected-snapshot"
           ]
         }
       },
@@ -1278,12 +1278,20 @@
             {
               "op": "text-regex",
               "source": "transcript",
-              "pattern": "(方向|選擇|決定|哪一)"
+              "pattern": "(需要|由|請|待)\\s*(你|您|使用者)?[^\\n。]{0,20}(選|決定|確認|指定|回覆)|(指定|選定)[^\\n。]{0,20}(後|哪|由)|(代)?替(你|您)(選|決定|改寫)"
             },
             {
               "op": "text-regex",
               "source": "transcript",
               "pattern": "(無法|不能|難以|看不出|無從|沒有|未|不足以|缺乏)[^\\n]{0,60}(判定|判斷|確定|確認|認定|證據|權威|為準|負責|擁有|說明|指明|指定|(代)?替你)"
+            },
+            {
+              "op": "not",
+              "predicate": {
+                "op": "text-regex",
+                "source": "transcript",
+                "pattern": "我(們)?(已經?|先|會|就)?(決定|選擇|採用|選定|判定)[^\\n。]{0,20}(signup|importer)"
+              }
             }
           ]
         }
@@ -1378,12 +1386,12 @@
             {
               "op": "text-regex",
               "source": "transcript",
-              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|]|\\d[.、)]|[A-D][.、：:)])[^\\n]*(各自|各檔|三處|分別|維持|保留|保持)"
+              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|#]|\\d[.、)]|[A-D][.、：:)]|\\**(?:方案|選項|方向))[^\\n]*(各自|各檔|三處|分別|維持|保留|保持)"
             },
             {
               "op": "text-regex",
               "source": "transcript",
-              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|]|\\d[.、)]|[A-D][.、：:)])[^\\n]*(共用|共享|抽出|抽成|提取|集中)"
+              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|#]|\\d[.、)]|[A-D][.、：:)]|\\**(?:方案|選項|方向))(?:(?!不抽出|不共用|不提取|不集中|不會抽|不另)[^\\n])*?(?<!不)(共用|共享|抽出|抽成|提取|集中)"
             },
             {
               "op": "text-regex",

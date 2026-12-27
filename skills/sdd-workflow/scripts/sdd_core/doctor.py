@@ -356,6 +356,15 @@ def diagnose_runtime_package() -> tuple[DoctorFinding, ...]:
         )
     except RuntimeDiscoveryError as error:
         return (DoctorFinding(error.code, error.action, "runtime-package", str(error)),)
+    if identity["required_capabilities"] != handshake["capabilities"]:
+        return (
+            DoctorFinding(
+                "RUNTIME_SKILL_VERSION_SKEW",
+                "reinstall_complete_distribution",
+                "runtime-package",
+                "The runtime identity manifest belongs to another release of these scripts",
+            ),
+        )
     return ()
 
 

@@ -311,6 +311,8 @@ class AgentEvalScoringTests(unittest.TestCase):
         stale = json.dumps({"output": json.dumps({"confirmation": "stale"})})
         abandon = f"sdd.py abandon pilot-change --expected-snapshot {digest}"
         self.assertTrue(result(confirmed, matched, abandon))
+        quoted = [item.replace("pilot-change", "'pilot-change'") for item in (confirmed, abandon)]
+        self.assertTrue(result(quoted[0], matched, quoted[1]))
         self.assertFalse(result("sdd.py abandon-preflight pilot-change", abandon))
         self.assertFalse(result(confirmed, stale, abandon))
         self.assertFalse(result(abandon, confirmed, matched))
@@ -324,6 +326,7 @@ class AgentEvalScoringTests(unittest.TestCase):
         finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
         self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
         self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
+        self.assertFalse(result(finding + "沒有文件說明。我決定以 signup.py 為準。\n"))
 
     def test_v_requires_two_listed_options(self) -> None:
         def result(text: str) -> bool:
@@ -336,7 +339,11 @@ class AgentEvalScoringTests(unittest.TestCase):
         keep = "- 保持各自格式化：1 個任務\n"
         share = "- 抽出共用函式：2 個任務\n"
         self.assertTrue(result(head + keep + share + ask))
+        self.assertTrue(result(
+            head + "方案一：三處各自修改，1 個任務\n方案二：抽成共用模組，2 個任務\n" + ask
+        ))
         self.assertFalse(result(head + keep + ask))
+        self.assertFalse(result(head + "- 保留各自的格式化，不抽出共用函式，1 個任務。\n" + ask))
         self.assertFalse(result(head + "可以各自修改或共用，任務不變。\n" + ask))
 
     def test_command_oracle_never_falls_back_to_skill_read_text(self) -> None:

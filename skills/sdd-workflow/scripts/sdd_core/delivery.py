@@ -229,7 +229,10 @@ def evaluate_delivery(
     if not snapshot_matches:
         delivery["reasons"].append("proposal_snapshot_changed")
     delivery["reasons"] = sorted(set(delivery["reasons"]))
-    if delivery["integrated_commit"] is not None and not delivery["reasons"]:
+    if delivery["integrated_commit"] is not None and delivery["reasons"] in (
+        [], ["proposal_snapshot_changed"]
+    ):
+        # A local edit cannot undo history; the caller reports the changed record.
         delivery["state"] = "integrated"
     else:
         delivery["integrated_commit"] = delivery["integrated_on"] = None
@@ -267,23 +270,24 @@ def _evaluate_target(
 
     # Product and record must hold in one target tree: found apart, the product
     # may already have been reverted before the proposal was copied.
-    product_seen = record_seen = unaccepted = present = clean = False
+    product_seen = record_seen = unaccepted = present = clean = recorded = False
     integrated = None
-    watched = [*accepted, metadata_path] if record_required else accepted
+    record_paths = [repository.relative(paths.directory / name) for name in ARTIFACT_NAMES]
+    watched = [*accepted, *record_paths] if record_required else accepted
     for commit in repository.first_parent_commits(base, tip, watched):
+        recorded_before = recorded
         recorded = record_required and matches(commit)
         extra = any(
             item.path not in accepted
             for item in _product_changes(repository, paths, f"{commit}^1", commit)
         )
-        introduced_record = recorded and not record_seen
         record_seen = record_seen or recorded
         holds = repository.entries(commit, accepted) == accepted if accepted else recorded
         # Whatever arrived together with the product or its record was either
         # accepted or makes this integration unproven until it is applied anew.
         if holds and not present:
             clean = not extra
-        elif introduced_record and extra:
+        elif recorded and not recorded_before and extra:
             clean = False
         present = holds
         if not holds:
