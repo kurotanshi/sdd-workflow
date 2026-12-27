@@ -40,7 +40,7 @@ from .approval import (
 from .change_record import ACTIVE, HISTORY, ChangeRecord, describe_change, scan_changes
 from .creation import create_change, require_unique_identity
 from .delivery import accept_change, withdraw_acceptance
-from .git_state import inspect_tracking
+from .git_state import inspect_tracking, metadata_not_checked_out
 from .transitions import (
     TransitionError,
     approve_proposal,
@@ -1012,6 +1012,13 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
         raise
     local_closure = getattr(namespace, "local_closure", False)
     if paths.workflow != IN_PLACE_WORKFLOW:
+        if metadata_not_checked_out(paths):
+            # Without it the proposal only looks older than it is.
+            raise TransitionError(
+                "ERROR_MACHINE_METADATA_INVALID", "inspect_machine_metadata",
+                "Git tracks this proposal's metadata but the worktree lacks it; "
+                f"restore it first: {paths.relative}/.sdd/metadata.json",
+            )
         if local_closure:
             raise UsageError(f"--local-closure applies only to {IN_PLACE_WORKFLOW} proposals")
         if not terminal and fixed_record(paths):

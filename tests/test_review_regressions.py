@@ -219,6 +219,22 @@ class DeliveryRegressions(DeliveryCase):
         self.assertEqual((change["state"], change["delivery"]["reasons"]),
                          ("accepted", ["accepted_product_not_found"]))
 
+    def test_metadata_left_out_of_the_worktree_does_not_downgrade_a_proposal(self) -> None:
+        self.repository()
+        self.author()
+        self.commit("draft")
+        self.git("sparse-checkout", "set", "--no-cone", "/*", "!/sdd/*/.sdd/")
+        for command in (("approve",), ("abandon", "--summary", "不做了")):
+            code, result = invoke(self.root, [
+                command[0], NAME, "--expected-snapshot", self.digest(), *command[1:],
+            ])
+            self.assertEqual((code, result["errors"][0]["code"]),
+                             (1, "ERROR_MACHINE_METADATA_INVALID"))
+        self.assertFalse((self.path / ".sdd").exists())
+        self.git("sparse-checkout", "disable")
+        self.approve()
+        self.assertEqual(self.change()["workflow"], "in-place-v2")
+
     def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
         def write(message: str, **files: str) -> None:
             for name, text in files.items():
