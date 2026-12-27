@@ -240,6 +240,13 @@ class DeliveryRegressions(DeliveryCase):
                              (1, "ERROR_MACHINE_METADATA_INVALID"))
         self.assertFalse((self.path / ".sdd").exists())
         self.git("sparse-checkout", "disable")
+        self.git("rm", "-q", f"sdd/{NAME}/.sdd/metadata.json")
+        code, result = invoke(
+            self.root, ["approve", NAME, "--expected-snapshot", self.digest()]
+        )
+        self.assertEqual((code, result["errors"][0]["code"]),
+                         (1, "ERROR_MACHINE_METADATA_INVALID"))
+        self.git("checkout", "HEAD", "--", "sdd")
         self.approve()
         self.assertEqual(self.change()["workflow"], "in-place-v2")
 
@@ -777,6 +784,8 @@ class HandoffRegressions(InterruptionTests):
         self.git("commit", "--amend", "-m", "implement and archive")
         self.git("fetch", "-q", cwd=clone)
         self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+        self.git("reset", "--soft", "HEAD^", cwd=clone)
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
 
     def test_sparse_worktree_still_counts_its_approval_and_progress(self) -> None:
         linked = self.linked()
@@ -788,6 +797,12 @@ class HandoffRegressions(InterruptionTests):
             self.assertFalse((self.path / ".sdd/metadata.json").exists())
             self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
             self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
+        self.git("sparse-checkout", "disable")
+        self.git("rm", "-r", "-q", "--cached", "sdd")
+        for name in ("proposal.md", ".sdd/metadata.json", ".sdd/approval-manifest.json"):
+            (self.path / name).unlink()
+        self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
+        self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
 
     def test_two_open_revisions_of_one_approval_need_a_choice(self) -> None:
         linked = self.linked()

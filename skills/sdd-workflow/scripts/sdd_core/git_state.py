@@ -226,10 +226,12 @@ def metadata_not_checked_out(paths: ProposalPaths) -> bool:
     if os.path.lexists(metadata):
         return False
     try:
-        return bool(GitRepository(paths.project_root).raw(
-            "--literal-pathspecs", "ls-files", "-z", "--", str(metadata)
-        ))
-    except GitEvidenceError:
+        # The proposal may live in its own repository, and a deletion may be staged.
+        repository = GitRepository(paths.directory)
+        return bool(repository.raw(
+            "--literal-pathspecs", "ls-files", "-z", "--", str(metadata.resolve())
+        )) or repository.blob("HEAD", repository.relative(metadata.resolve())) is not None
+    except (GitEvidenceError, ValueError):
         return False
 
 
