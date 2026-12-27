@@ -83,6 +83,8 @@ In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally
 `handoff` rebuilds state from project files and Git and writes nothing. It
 cannot prove that the previous Agent stopped (`writer_activity: not_verified`).
 If the user has not said so and nothing shows an interruption, ask once.
+An approved proposal with no progress and no uncommitted task work is not a
+takeover: implement it without asking.
 
 | `next_step` | Required behavior |
 | --- | --- |

@@ -25,7 +25,7 @@ Check the proposal's claims about current behavior against every named file, fun
 Inspect enough decision evidence for each item:
 
 1. Related code and regression: find every caller of changed functions, fields, or settings and identify affected tests.
-2. Rule authority: check whether the proposal decides one rule twice, makes a client reimplement a server rule, or stores state derivable from an existing authority. Similar code alone is not a finding. A finding needs concrete locations and resulting divergence; when evidence proves a split but cannot establish which location should remain authoritative, report it and stop rather than choosing.
+2. Rule authority: check whether the proposal decides one rule twice, makes a client reimplement a server rule, or stores state derivable from an existing authority. Repeated code that the draft updates alike in every copy is Layer 3, not an authority split. A finding needs concrete locations and resulting divergence; when evidence proves a split but cannot establish which location should remain authoritative, report it and stop rather than choosing.
 3. Existing state: explain what happens to existing data, formats, stored values, or settings when their shape changes.
 4. Failure boundaries: cover relevant empty, error, concurrent, retry, and recovery cases; explicitly exclude a low-frequency case when appropriate.
 5. Falsifiable acceptance: map every task to an observable true/false outcome.

@@ -30,7 +30,7 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - `開始實作`: approve a draft, verify `approved`, then implement tasks.
 - `實作`: continue an approved proposal only.
 - `交接 [short-name]`: stop writing, run `handoff`, and report its evidence. Do not create a handoff file.
-- `接手 [short-name]`, or continuing work this conversation did not start: follow Takeover before any write, then act as `實作`.
+- `接手 [short-name]`, or resuming work partly done outside this conversation: follow Takeover before any write, then act as `實作`.
 - `歸檔`: record acceptance or close, by workflow, only after user acceptance and reliable full completion. An explicit reply accepting the pending SDD acceptance request also selects this phase.
 - `放棄 [short-name]` or `取消提案`: run abandonment preflight and stop.
 - `確認放棄 <short-name>`: abandon only after matching successful preflight evidence in this conversation.
@@ -116,7 +116,7 @@ Confirmation is valid only when both 64-character hashes from that successful pr
 
 Run `status`; require at least one task, reliable counts, all tasks complete, and explicit user acceptance. Then follow `data.change.workflow`:
 
-- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR when commits are authorized. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, report `data.change.delivery.reasons` in plain language. Never write, move, or open another PR to finish.
+- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR when commits are authorized; choosing PR delivery does not authorize one. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, report `data.change.delivery.reasons` in plain language. Never write, move, or open another PR to finish.
 - `in-place-v2` with no PR at all: only after the user explicitly confirms closing locally, call `archive --local-closure`. Being offline or lacking evidence is not that confirmation.
 - `in-place-v1`: `archive` closes in place before PR merge; include tracked evidence in the same PR.
 - `legacy`: `archive` moves the directory and updates INDEX.

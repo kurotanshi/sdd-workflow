@@ -49,15 +49,16 @@ command and never edit `sdd/`.
 3. For each `ready` task create a worktree outside the project directory, on the
    returned `branch`, from `base_commit`. Keep the returned name: it carries the
    assignment through an interruption. Add only a suffix such as `-2` when that
-   branch exists. Give the worker only: the task, its acceptance conditions,
-   `write_scope`, worktree path, and `dispatch_id`. Require it to implement only
+   branch exists. Give the worker only: the full approved `## 要改什麼`
+   text, the task, its acceptance conditions, `write_scope`, worktree path, and
+   `dispatch_id`. Names and interfaces come from that text, not from guesses. Require it to implement only
    that task, run relevant checks, commit in its worktree, and report the commit,
    the commands it ran, and their results.
 4. For each returned commit run `check-worker-result` with the coordinator's
    worktree as `--root`. Then, one result at a time,
    `git merge --no-ff` it, rerun the task's checks and any affected checks on the
-   merged state, and only then call `complete-task` with fresh `status` evidence.
-   A worker's own report never completes a task.
+   merged state, compare the diff with the approved scope, and only then call `complete-task` with fresh `status` evidence.
+   A worker's own report or tests never complete a task.
 5. Run `parallel-plan` again for the next batch. At the end verify every
    acceptance condition on the integrated result, exactly as in sequential work.
 
