@@ -271,40 +271,31 @@ def _evaluate_target(
 
     # Product and record must hold in one target tree: found apart, the product
     # may already have been reverted before the proposal was copied.
-    product_seen = record_seen = unaccepted = present = held = False
-    clean = record_clean = False
+    product_seen = record_seen = unaccepted = False
     integrated = None
     record_paths = [repository.relative(paths.directory / name) for name in ARTIFACT_NAMES]
     watched = [*accepted, *record_paths] if record_required else accepted
+    # Whatever arrived with any part of the product or its record was either
+    # accepted or makes the integration unproven, in whatever order parts arrive,
+    # until the target has that file as it was before.
+    carried: dict[str, TreeEntry] = {}
     for commit in repository.first_parent_commits(base, tip, watched):
-        held_before = held
-        gap = problem(commit) if record_required else None
-        recorded = record_required and gap is None
-        # Files that complete the record later never excuse what arrived with it.
-        held = recorded or gap == "approval_evidence_missing_on_target"
-        extra = any(
-            item.path not in accepted
-            for item in _product_changes(repository, paths, f"{commit}^1", commit)
-        )
+        parent = f"{commit}^1"
+        extra = [
+            item.path for item in _product_changes(repository, paths, parent, commit)
+            if item.path not in accepted and item.path not in carried
+        ]
+        if extra:
+            carried.update(repository.entries(parent, extra))
+        recorded = record_required and problem(commit) is None
         record_seen = record_seen or recorded
-        holds = repository.entries(commit, accepted) == accepted if accepted else recorded
-        # Whatever arrived together with the product or its record was either
-        # accepted or makes this integration unproven until that part is applied anew.
-        if holds and not present:
-            clean = not extra
-        if held:
-            record_clean = not extra if not held_before else record_clean and not (
-                extra and any(
-                    item.path in record_paths
-                    for item in repository.diff(f"{commit}^1", commit)
-                )
-            )
-        present = holds
-        if not holds:
+        if not (repository.entries(commit, accepted) == accepted if accepted else recorded):
             continue
-        unaccepted = unaccepted or not clean or recorded and not record_clean
-        product_seen = product_seen or clean
-        if clean and (recorded and record_clean or not record_required):
+        if carried and repository.entries(commit, carried) != carried:
+            unaccepted = True
+            continue
+        product_seen = True
+        if recorded or not record_required:
             integrated = commit
             break
     if record_required:

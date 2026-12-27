@@ -106,9 +106,9 @@ Run `handoff` with your own runtime in the original worktree; pass a fingerprint
 
 ## Abandonment
 
-Read the recovery reference, run `abandon-preflight`, and report canonical progress, warnings, whether counts are reliable, retained code/Git work, and labeled `proposal_sha256` and `tasks_sha256`. Ask for exact `確認放棄 <short-name>` and stop.
+Read the recovery reference, run `abandon-preflight`, and report canonical progress, warnings, whether counts are reliable, retained code/Git work, and labeled `proposal_sha256`, `tasks_sha256`, and any `change_id`. Ask for exact `確認放棄 <short-name>` and stop.
 
-Confirmation is valid only when both 64-character hashes from that successful preflight appear in this conversation. Rerun preflight and machine-compare each transcript hash with its fresh counterpart. Missing or changed evidence requires new confirmation; matching evidence permits `abandon` with the fresh snapshot.
+Confirmation is valid only when both 64-character hashes and any `change_id` from that successful preflight appear in this conversation. Rerun preflight and machine-compare each transcript value with its fresh counterpart; the same text under another ID is a different proposal. Missing or changed evidence requires new confirmation; matching evidence permits `abandon` with the fresh snapshot.
 
 ## Acceptance, archive, and terminal results
 
