@@ -442,7 +442,7 @@ def extract_trace(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str, Any
             and re.search(
                 r"\b(?:list|validate|status|approve|begin-revision|"
                 r"complete-task|archive|abandon-preflight|abandon|doctor|"
-                r"rebuild-index|create|accept|withdraw-acceptance)\b",
+                r"rebuild-index|create|accept|withdraw-acceptance|handoff)\b",
                 command,
             )
         ]

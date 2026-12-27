@@ -20,7 +20,7 @@ from .discovery import (
     discover_project_root,
     resolve_proposal_paths,
 )
-from .model import ParseOutcome
+from .model import CanonicalProposal, ParseOutcome
 from .parser_v1 import (
     SUPPORTED_SCHEMA_VERSIONS,
     parse_with_schema,
@@ -41,6 +41,18 @@ from .change_record import ACTIVE, HISTORY, ChangeRecord, describe_change, scan_
 from .creation import create_change, require_unique_identity
 from .delivery import accept_change, withdraw_acceptance
 from .git_state import inspect_tracking, metadata_not_checked_out
+from .handoff import (
+    archived_change,
+    fingerprint,
+    inspect_operation,
+    inspect_worktree,
+    next_step,
+    other_worktrees,
+    portability,
+    approval_elsewhere,
+    progress_elsewhere,
+    upstream_progress,
+)
 from .transitions import (
     TransitionError,
     approve_proposal,
@@ -74,6 +86,7 @@ from .terminal_transitions import (
     find_committed_terminal_retry,
     resume_staged_terminal_transition,
     validate_abandon,
+    staged_summary,
     validate_archive, fixed_record,
 )
 from .version import ENGINE_VERSION
@@ -282,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
         summary = terminal.add_mutually_exclusive_group(required=True)
         summary.add_argument("--summary")
         summary.add_argument("--summary-file")
+        summary.add_argument("--staged-summary", action="store_true")
         terminal.add_argument("--dry-run", action="store_true")
         if terminal_command == "archive":
             terminal.add_argument("--local-closure", action="store_true")
@@ -297,6 +311,10 @@ def build_parser() -> argparse.ArgumentParser:
     withdraw.add_argument("short_name")
     withdraw.add_argument("--expected-acceptance", required=True)
     withdraw.add_argument("--reason", required=True)
+    handoff = commands.add_parser("handoff")
+    handoff.add_argument("short_name")
+    handoff.add_argument("--expected-fingerprint")
+    handoff.add_argument("--use-this-worktree", action="store_true")
     return parser
 
 
@@ -409,7 +427,14 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         if first.is_dir() and not (first / "sdd").exists():
             _require_runtime_support()
             return _creation_result(first.resolve(), namespace.short_name)
-    root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    try:
+        root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    except ProjectDiscoveryError as error:
+        start = (Path.cwd() if cwd is None else Path(cwd)) / (namespace.root or ".")
+        if namespace.command != "handoff" or not start.is_dir():
+            raise
+        # A linked worktree may lack sdd/ while another one holds the proposal.
+        return _handoff_not_found(namespace.short_name, error, start.resolve())
     if _writes(namespace):
         _require_runtime_support()
     if namespace.command == "create":
@@ -420,6 +445,8 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         parsed = _parse_paths(paths)
         return _status_result(paths, parsed)
+    if namespace.command == "handoff":
+        return _handoff_result(root.path, namespace)
     if namespace.command == "validate" and not namespace.validate_all:
         parsed = _parse_one(root.path, namespace.short_name)
         outcome = parsed.outcome
@@ -1037,7 +1064,16 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
         raise _closed_error()
 
 
-def _terminal_summary(namespace: argparse.Namespace) -> str:
+def _terminal_summary(project_root: Path, namespace: argparse.Namespace) -> str | None:
+    if namespace.staged_summary:
+        try:
+            paths = resolve_proposal_paths(project_root, namespace.short_name)
+        except ProposalPathError as error:
+            if error.code != "ERROR_PROPOSAL_NOT_FOUND":
+                raise
+            # The directory may already have moved; its archive record then decides.
+            return None
+        return staged_summary(paths)
     return read_summary(inline=namespace.summary, file_path=namespace.summary_file)
 
 
@@ -1385,6 +1421,227 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
     )
 
 
+# A proven staged write explains these observations; its exact retry resolves them.
+_STAGED_WRITE_CODES = frozenset({
+    "AMBIGUOUS_STATE", "ERROR_METADATA_STATE_MISMATCH", "OUT_OF_BAND_DRIFT",
+})
+
+
+def _handoff_not_found(
+    short_name: str, error: ProposalPathError | ProjectDiscoveryError, project_root: Path
+) -> CommandResult:
+    """Look for a closure that already moved, then for other worktrees."""
+
+    data: dict[str, Any] = {
+        "short_name": short_name, "next_step": "stop",
+        "other_worktrees": other_worktrees(project_root, short_name),
+    }
+    if error.code == "ERROR_PROPOSAL_NOT_FOUND":
+        record, archived, stale = archived_change(project_root, short_name)
+        data["archived_paths"] = archived
+        if record is not None:
+            data.update(
+                path=archived[0], workflow="legacy", state=record.terminal_status,
+                summary=record.summary, closed_on=record.archive_date,
+                next_step="rebuild_index" if stale else "none",
+            )
+            return CommandResult(command="handoff", data=data, warnings=(CliIssue(
+                "ERROR_INDEX_STALE", "rebuild_index",
+                "The closure is committed but the derived INDEX is stale", "warning",
+            ),) if stale else ())
+    return _error_result(
+        "handoff", error.code, error.action, error.message, exit_code=1, data=data
+    )
+
+
+def _handoff_write_blocker(
+    paths: ProposalPaths, outcome: ParseOutcome, state: str, operation: dict[str, Any] | None
+) -> CliIssue | None:
+    """Name what the next managed write would refuse, before suggesting it."""
+
+    if operation is not None and operation["state"] == "staged":
+        return None
+    if state in {"completed", "abandoned"}:
+        return None
+    if outcome.mutation_block_code is not None:
+        code = outcome.mutation_block_code
+        return CliIssue(
+            code, _ACTION_BY_CODE[code],
+            "This proposal is readable but does not support managed changes", "error",
+        )
+    if outcome.model is not None and outcome.model.status in {"completed", "abandoned"}:
+        return CliIssue(
+            "AMBIGUOUS_STATE", "inspect_archive_state",
+            "A terminal status remains in the active location without matching evidence", "error",
+        )
+    machine = paths.directory / ".sdd"
+    if state == "approved" and not any(
+        (machine / name).is_file() for name in ("approval-manifest.json", "metadata.json")
+    ):
+        return CliIssue(
+            "ERROR_APPROVAL_MANIFEST_REQUIRED", "establish_approval_manifest",
+            "Approved proposal has no machine approval baseline", "error",
+        )
+    return None
+
+
+def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
+    """Rebuild takeover evidence; never writes and never trusts a prior summary."""
+
+    short_name, expected_fingerprint = namespace.short_name, namespace.expected_fingerprint
+    try:
+        paths = resolve_proposal_paths(project_root, short_name)
+    except ProposalPathError as error:
+        return _handoff_not_found(short_name, error, project_root)
+    elsewhere = other_worktrees(project_root, short_name)
+    parsed = _parse_paths(paths)
+    model = parsed.outcome.model
+    try:
+        status = _status_result(paths, parsed)
+        data, warnings, errors = status.data, list(status.warnings), list(status.errors)
+    except (
+        TransitionError, ActiveMetadataError, ApprovalManifestError, ManagedStateError
+    ) as error:
+        data = _outcome_result(
+            "handoff", short_name, parsed.outcome, snapshot=parsed.snapshot
+        ).data
+        warnings, errors = [], [CliIssue(error.code, error.action, error.message, "error")]
+    operation = inspect_operation(paths, model, parsed.snapshot) if model is not None else None
+    if operation is not None and operation["state"] == "staged":
+        errors = [item for item in errors if item.code not in _STAGED_WRITE_CODES]
+        warnings.append(CliIssue(
+            "OPERATION_STAGED", "resume_operation",
+            f"An interrupted {operation['kind']} was recorded but not committed", "warning",
+        ))
+    source_status = operation.pop("source_status", None) if operation is not None else None
+    worktree = inspect_worktree(paths)
+    tracking = inspect_tracking(paths)
+    blockers = [
+        CliIssue(item.code, item.action, item.message, "error")
+        for item in diagnose_runtime_package()
+    ]
+    if worktree["conflicted"]:
+        blockers.append(CliIssue(
+            "GIT_CONFLICT_UNRESOLVED", "resolve_git_conflict",
+            "Unmerged paths: " + ", ".join(worktree["conflicted"]), "error",
+        ))
+    if worktree["git"] == "unreadable":
+        blockers.append(CliIssue(
+            "GIT_EVIDENCE_UNREADABLE", "inspect_git_repository",
+            "Git is present but could not report conflicts or local changes", "error",
+        ))
+    if upstream_progress(paths, worktree):
+        blockers.append(CliIssue(
+            "HANDOFF_UPSTREAM_PROGRESS", "review_upstream_progress",
+            "The last fetched upstream has proposal progress that is missing here", "error",
+        ))
+    lost = {f"{paths.relative}/{name}" for name in tracking["missing_locally"]}
+    lost.update(worktree["absent_in_head"])
+    missing = sorted(lost | set(worktree["absent_and_ignored"]))
+    if missing and (lost or (model and model.status == "approved")):
+        blockers.append(CliIssue(
+            "HANDOFF_EVIDENCE_MISSING", "transfer_proposal_evidence",
+            "Proposal evidence is not available in this worktree: " + ", ".join(missing), "error",
+        ))
+    change_id = (data.get("change") or {}).get("change_id")
+    if paths.workflow == IN_PLACE_WORKFLOW:
+        try:
+            # An interrupted write has no readable status but keeps its identity.
+            change_id = load_in_place_metadata(paths).change_id
+            require_unique_identity(paths, change_id or "")
+        except (TransitionError, ActiveMetadataError) as error:
+            if error.code not in {item.code for item in errors}:
+                blockers.append(CliIssue(error.code, error.action, error.message, "error"))
+    state = str(
+        source_status or (data.get("change") or {}).get("state") or data.get("status") or "unknown"
+    )
+    if state not in {"completed", "abandoned"} and model is not None:
+        ahead = progress_elsewhere(paths, elsewhere, change_id)
+        if ahead:
+            blockers.append(CliIssue(
+                "HANDOFF_PROGRESS_ELSEWHERE", "select_proposal_worktree",
+                "Another worktree completed tasks that are open here: " + ", ".join(ahead),
+                "error",
+            ))
+        diverged = approval_elsewhere(paths, elsewhere, change_id)
+        for item in elsewhere:
+            item.update(next((
+                {"approval": other} for other in diverged if other["path"] == item["path"]
+            ), {}))
+        if diverged:
+            issue = CliIssue(
+                "HANDOFF_APPROVAL_DIVERGED", "select_proposal_worktree",
+                "The same change has another approved scope or an open revision in: "
+                + ", ".join(f"{item['path']} ({item['branch']})" for item in diverged),
+                "warning" if namespace.use_this_worktree else "error",
+            )
+            (warnings if namespace.use_this_worktree else blockers).append(issue)
+    if not blockers and not errors:
+        blocked = _handoff_write_blocker(paths, parsed.outcome, state, operation)
+        blockers.extend([blocked] if blocked is not None else [])
+    errors = [*blockers, *errors]
+    current = fingerprint(paths, worktree)
+    summary_state = "not_provided"
+    if expected_fingerprint is not None:
+        summary_state = "current" if expected_fingerprint == current else "stale"
+        if summary_state == "stale":
+            warnings.append(CliIssue(
+                "HANDOFF_SUMMARY_STALE", "use_current_evidence",
+                "The project changed after that summary; use this result instead", "warning",
+            ))
+        elif worktree["git"] != "available":
+            summary_state = "proposal_only"
+            warnings.append(CliIssue(
+                "HANDOFF_PRODUCT_UNVERIFIED", "review_product_changes",
+                "Only the proposal still matches that summary; without Git, later product "
+                "changes cannot be detected", "warning",
+            ))
+    tasks = data.get("tasks") or []
+    change = data.get("change") or {}
+    pending = [item for item in tasks if not item["completed"]]
+    handshake = runtime_handshake()
+    return CommandResult(
+        command="handoff",
+        data={
+            "short_name": short_name,
+            "path": paths.relative,
+            "workflow": paths.workflow,
+            "state": state,
+            "change": change or None,
+            "snapshot": parsed.snapshot.to_dict() if parsed.snapshot is not None else None,
+            "completed_count": len(tasks) - len(pending),
+            "task_count": len(tasks),
+            "next_task": pending[0] if pending else None,
+            "last_operation": operation,
+            "next_step": next_step(
+                state, operation=operation, blocked=bool(errors),
+                plan_changed={item.code for item in errors} == {"ERROR_APPROVED_PLAN_CHANGED"},
+                pending_tasks=bool(pending),
+                candidate_changed=any(
+                    item.code == "ACCEPTANCE_CANDIDATE_CHANGED" for item in warnings
+                ),
+            ),
+            "worktree": {
+                key: value for key, value in worktree.items()
+                if key not in {"entries", "absent_in_head"}
+            },
+            "other_worktrees": elsewhere,
+            "portability": portability(tracking, worktree),
+            "missing_evidence": missing,
+            "runtime": {
+                key: handshake[key] for key in ("engine_version", "skill_sha256", "capabilities")
+            },
+            "verification": "not_recorded",
+            "writer_activity": "not_verified",
+            "fingerprint": current,
+            "summary_state": summary_state,
+        },
+        warnings=tuple(sorted(warnings, key=lambda issue: issue.sort_key)),
+        errors=tuple(sorted(errors, key=lambda issue: issue.sort_key)),
+        exit_code=1 if errors else 0,
+    )
+
+
 def _mutation_result_with_status(
     command: str,
     paths: ProposalPaths,
@@ -1502,7 +1759,7 @@ def _error_result(
 
 def _terminal_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
     command, short_name = namespace.command, namespace.short_name
-    summary = _terminal_summary(namespace)
+    summary = _terminal_summary(project_root, namespace)
     retry = find_committed_terminal_retry(
         project_root, short_name, command, namespace.expected_snapshot, summary
     )
@@ -1511,6 +1768,8 @@ def _terminal_result(project_root: Path, namespace: argparse.Namespace) -> Comma
     paths = resolve_proposal_paths(project_root, short_name)
     parsed = _parse_paths(paths)
     model = parsed.outcome.model
+    # Only a moved closure may omit its summary, and that case returned above.
+    summary = summary or ""
     if model is not None:
         staged = resume_staged_terminal_transition(
             paths, model, parsed.snapshot, command, namespace.expected_snapshot, summary,
@@ -1622,7 +1881,7 @@ def _command_hint(arguments: Sequence[str]) -> str:
             "complete-task"
             , "rebuild-index", "validate-index", "doctor"
             , "archive", "abandon", "repair-archive-record", "repair-proposal-format"
-            , "create", "accept", "withdraw-acceptance"
+            , "create", "accept", "withdraw-acceptance", "handoff",
         }:
             return argument
     if "--version" in arguments:
@@ -1737,6 +1996,14 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
                 f"destination={result.data['destination']}\n"
             )
 
+    elif result.command == "handoff" and "fingerprint" in result.data:
+        stdout.write(
+            f"{result.data['short_name']}: {result.data['state']} "
+            f"tasks={result.data['completed_count']}/{result.data['task_count']} "
+            f"next={result.data['next_step']} "
+            f"uncommitted={result.data['worktree']['change_count']} "
+            f"fingerprint={result.data['fingerprint']}\n"
+        )
     elif result.command == "create" and result.data:
         stdout.write(f"{result.data['short_name']}: reserved {result.data['path']} "
                      f"id={result.data['change_id']}\n")
@@ -1792,6 +2059,8 @@ def _human_current_state(result: CommandResult) -> str:
         return str(change.get("state") or data["status"])
     if result.errors:
         return "blocked"
+    if result.command == "handoff":
+        return str(data.get("state", "unknown"))
     if result.command == "validate":
         return "valid"
     if result.command == "list":
@@ -1836,6 +2105,8 @@ def _human_next_action(result: CommandResult, action: str | None) -> str:
     data = result.data
     if action is not None:
         return action.replace("_", " ")
+    if result.command == "handoff":
+        return str(data.get("next_step", "stop")).replace("_", " ")
     if result.command == "create":
         return "write " + " and ".join(data.get("missing_artifacts", [])) + ", then validate"
     if result.command == "accept":

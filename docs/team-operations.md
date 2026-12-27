@@ -12,15 +12,22 @@ the Skill rejects stale snapshots, but it does not provide a distributed lock.
 
 ## Handoff
 
-The current operator stops mutation and reports:
+For a planned handoff, invoke the Skill explicitly (`/sdd-workflow` or
+`$sdd-workflow`) with `交接 <short-name>`. These two words are not automatic
+selection triggers. The current
+operator stops mutation and reports progress, unverified work, uncommitted
+paths, blockers, the next step, and a fingerprint. No handoff file is written.
 
-- the proposal short name;
-- the latest task completed and its validation result;
-- any unresolved warning or diagnostic;
-- the worktree containing the proposal and implementation.
+The receiving operator opens the same worktree and invokes `接手 <short-name>`.
+It rebuilds the state with its own package, so the same step works after an
+interruption that left no summary. A fingerprint mismatch means the summary is
+stale. The receiver must not reuse an old snapshot from the handoff message,
+must keep uncommitted changes, and must rerun checks whose results are not
+recorded.
 
-The receiving operator opens that worktree and reruns the Skill's status
-check. It must not reuse an old snapshot from the handoff message.
+Confirm that the previous operator has stopped; the CLI cannot prove it. On
+another machine only committed and pushed files are available. If approval
+evidence is ignored by Git, the receiver stops and names the missing files.
 
 ## Conflicts and archives
 

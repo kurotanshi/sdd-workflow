@@ -15,6 +15,7 @@ sdd.py [--root PATH] [--json] list --state active
 sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
+sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST] [--use-this-worktree]
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
@@ -26,8 +27,8 @@ sdd.py [--root PATH] [--json] validate-index
 sdd.py [--root PATH] [--json] doctor
 sdd.py [--root PATH] [--json] repair-proposal-format SHORT_NAME [--type TYPE --scope TEXT --acceptance TEXT] [--apply --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST --expected-candidate-proposal-sha256 DIGEST --expected-candidate-tasks-sha256 DIGEST] [--restore-operation OPERATION_ID]
 sdd.py [--root PATH] [--json] repair-archive-record NAME [--terminal-status STATUS --summary TEXT --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST]
-sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run] [--local-closure]
-sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run]
+sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--dry-run] [--local-closure]
+sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--dry-run]
 ```
 
 - `--root` is optional. Root resolution is explicit root, Git worktree root, upward search, then fail.
@@ -131,7 +132,7 @@ when no transition was attempted.
 
 `repair-archive-record` targets one direct archive directory. Without execution flags it is a read-only preflight: data reports identity, terminal-state evidence, missing fields, raw artifact digests, and the same redacted recovery projection. The original evidence-repair flags remain supported for readable records. When `reconstruction_required` is true, apply additionally requires candidate proposal/tasks/metadata digests and the reported `recovery_timestamp`; an existing metadata source also requires `--expected-metadata-sha256`. The staged operation reconstructs registered Markdown or recovery-v1 JSON, keeps the directory and terminal status, writes recovery evidence without a managed `terminal` object, and rebuilds INDEX. It never derives missing semantics, never reruns historical project tests, and never rewrites already-valid Markdown merely because recovery JSON needs repair. Valid managed records are evidence-backed `NO_OP`; an exact reconstruction retry is `ALREADY_APPLIED`.
 
-`archive` and `abandon` accept exactly one summary source. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
+`archive` and `abandon` accept exactly one summary source. `--staged-summary` reuses the summary stored by an interrupted closure of the same proposal and fails with `ERROR_STAGED_SUMMARY_UNAVAILABLE` when there is none. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
 
 ## Stable error actions
 
@@ -247,6 +248,41 @@ meantime merges to different content, so the change stays pending. After a
 rebase merge that added an independent commit following acceptance, that commit
 may not be attributable afterwards; `candidate` reports it before the merge.
 
+### `handoff`
+
+Rebuilds takeover evidence from project files and Git, without writing or
+fetching. Data contains the proposal identity, state, snapshot, progress,
+`next_task`, `change`, and:
+
+| Field | Meaning |
+| --- | --- |
+| `last_operation` | Last managed write: `committed`, `staged`, or `unverified`; `task_ordinal` when it was a task completion. A staged write includes `resume`, the exact command and arguments that finish it. |
+| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `rebuild_index`, `none`, or `stop` |
+| `worktree`, `other_worktrees` | Path, branch, head, and staged, unstaged, untracked, and conflicted paths; linked worktrees holding the same short name |
+| `portability` | Whether another machine could continue from the last fetched upstream, and what is missing |
+| `missing_evidence` | Proposal files that are deleted, or ignored by Git and absent here |
+| `runtime` | Version, Skill hash, and capabilities of the package that answered |
+| `verification`, `writer_activity` | Always `not_recorded` and `not_verified`; the CLI has no such evidence |
+| `fingerprint`, `summary_state` | Identity of the proposal bytes, Git position, and local edits; `current` or `stale` against `--expected-fingerprint`. `proposal_only`: the proposal matches, but without Git nothing shows whether product files changed |
+
+A write is `staged` only when its stored operation identity can be recomputed
+from current bytes. `unverified` evidence never offers a retry. Any error makes
+`next_step` `stop`, except a changed plan, which requires revision. `handoff`
+also reports what the next managed write would refuse, so it never recommends a
+command that cannot succeed.
+
+A `legacy` closure that already moved is reported from its archive record.
+Proposal content that exists only in the last fetched upstream, including a
+revision or closure, or completed tasks that exist only in another worktree of the
+same change stops the takeover, because continuing here would repeat that work.
+Another approved scope of the same `change_id`, or a revision opened elsewhere,
+also stops it with the path, branch, and differences in
+`other_worktrees[].approval`. An approval that this branch's own history already
+contains is older and does not count. `--use-this-worktree` records nothing; it
+turns this one error into a warning after the user chose this worktree.
+When this worktree has no `sdd/` or no such proposal, `other_worktrees` still
+names the ones that do.
+
 ### `list --state history`
 
 Returns completed and abandoned records from every workflow in
@@ -264,6 +300,16 @@ completed history: it can never be withdrawn or reopened. Readers report
 
 | Condition | Code | Action |
 | --- | --- | --- |
+| A recorded write was interrupted before commit (warning) | `OPERATION_STAGED` | `resume_operation` |
+| The project changed after a handoff summary (warning) | `HANDOFF_SUMMARY_STALE` | `use_current_evidence` |
+| Another worktree completed tasks that are open here | `HANDOFF_PROGRESS_ELSEWHERE` | `select_proposal_worktree` |
+| Another worktree holds another approved scope of the same change | `HANDOFF_APPROVAL_DIVERGED` | `select_proposal_worktree` |
+| Without Git, only the proposal still matches a summary (warning) | `HANDOFF_PRODUCT_UNVERIFIED` | `review_product_changes` |
+| The fetched upstream has proposal progress missing here | `HANDOFF_UPSTREAM_PROGRESS` | `review_upstream_progress` |
+| Git exists but cannot report conflicts or changes | `GIT_EVIDENCE_UNREADABLE` | `inspect_git_repository` |
+| No interrupted closure holds a summary | `ERROR_STAGED_SUMMARY_UNAVAILABLE` | `refresh_status` |
+| Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
+| The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
 | Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |
 | Reserved proposal still lacks Markdown | `PROPOSAL_AUTHORING_INCOMPLETE` | `finish_proposal_authoring` |

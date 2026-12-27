@@ -29,13 +29,15 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - `自審提案 [short-name]`: review an existing proposal; never approve or implement. Match this explicit command before its `提案` substring.
 - `開始實作`: approve a draft, verify `approved`, then implement tasks.
 - `實作`: continue an approved proposal only.
+- `交接 [short-name]`: stop writing, run `handoff`, and report its evidence. Do not create a handoff file.
+- `接手 [short-name]`, or resuming work partly done outside this conversation: follow Takeover before any write, then act as `實作`.
 - `歸檔`: record acceptance or close, by workflow, only after user acceptance and reliable full completion. An explicit reply accepting the pending SDD acceptance request also selects this phase.
 - `放棄 [short-name]` or `取消提案`: run abandonment preflight and stop.
 - `確認放棄 <short-name>`: abandon only after matching successful preflight evidence in this conversation.
 
 A bare or ambiguous cancellation such as `取消剛才的變更` requires one question distinguishing code/Git restoration from proposal abandonment; run nothing first. Explicit code rollback still requires exact-scope confirmation and never changes proposal state. Never offer a bare `取消` as a phase-menu option.
 
-When invoked without a phase, ask for `提案`, `自審提案`, `開始實作`, `實作`, `歸檔`, `放棄`, or `取消提案`. If no short name is given, use `list --state active`; continue automatically only when exactly one active candidate exists. With two or more candidates, stop and request the short name—even if only one appears approved; never choose by status or modify a candidate first.
+When invoked without a phase, ask for `提案`, `自審提案`, `開始實作`, `實作`, `交接`, `接手`, `歸檔`, `放棄`, or `取消提案`. If no short name is given, use `list --state active`; continue automatically only when exactly one active candidate exists. With two or more candidates, stop and request the short name—even if only one appears approved; never choose by status or modify a candidate first.
 
 ## CLI contract
 
@@ -45,6 +47,7 @@ When invoked without a phase, ask for `提案`, `自審提案`, `開始實作`, 
 python3 <skill-dir>/scripts/discover-runtime.py
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json list --state active
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json list --state history
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json handoff <short-name> [--expected-fingerprint <digest>]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json create <short-name>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json validate <short-name>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json status <short-name>
@@ -56,17 +59,13 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json withdraw-accepta
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json doctor
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json rebuild-index [--directory <name> --summary <single-line>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-proposal-format <short-name> [--type <type> --scope <text> --acceptance <text>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-archive-record <directory-name> [--terminal-status <status> --summary <single-line> --expected-proposal-sha256 <digest> --expected-tasks-sha256 <digest>]
 ```
 
-Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
+Diagnosis and repair commands are in the recovery reference. Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
 
 `status` is authoritative for ordered tasks, completion, acceptance, compatibility, and snapshot. `validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
 
-Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If an `approve` response is lost, rerun `status`: `approved` means it was recorded. Otherwise retry once with identical inputs.
+Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If a response is lost, run `handoff`: it shows whether that write committed or must resume.
 
 ## 提案
 
@@ -100,6 +99,10 @@ Stop implementation and run `status`. If `data.change.state` is `accepted`, call
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
 6. Report `第 N 條完成` and validation, then use `next_task` and the returned snapshot for the next item. At full completion report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
+
+## Takeover
+
+Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
 
 ## Abandonment
 

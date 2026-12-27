@@ -71,8 +71,6 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 > [!TIP]
 > 可重跑完整案例：`python3 examples/sample-web-api/run-walkthrough.py`
 
----
-
 ## 工作方式與安全邊界
 
 | 階段 | 你的動作 | Agent 的邊界 |
@@ -81,6 +79,7 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 | **自審** | `自審提案` | 以具體證據檢查既有 proposal；不核准、不實作，已核准內容不改寫 |
 | **核准／實作** | `開始實作` / `實作` | 只對已核准 proposal 逐條實作與驗證 |
 | **修訂** | 說明需求變更 | 停止改碼，更新 proposal，等待重新核准 |
+| **換手** | `/sdd-workflow 交接 <短名稱>`<br>`/sdd-workflow 接手 <短名稱>` | 從專案資料重建進度，保留未提交修改；證據不足時停止寫入 |
 | **歸檔** | `歸檔 <短名稱>` | 只在可靠 task 全數完成且使用者驗收後歸檔 |
 | **放棄** | `放棄` / `取消提案`，再 `確認放棄 <短名稱>` | 先顯示唯讀 preflight；不復原程式碼或 Git |
 

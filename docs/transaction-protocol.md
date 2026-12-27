@@ -112,12 +112,21 @@ replacement is the commit point. The acceptance ID is derived from the snapshot,
 summary, target, commits, accepted content, and superseded ID. An identical
 request returns `ALREADY_APPLIED` while the accepted result is unchanged.
 
+`handoff` classifies an interrupted multi-file write without changing it. It
+recomputes the stored operation identity from current bytes and returns the exact
+retry only on a match. `tests/test_handoff.py` terminates each multi-file command
+at every write boundary, in both active workflows, and completes it that way.
+A legacy closure uses the same proof in `handoff` and in its own retry:
+operation identity, destination, source snapshot, and approval evidence. Once
+the directory has moved, its record and source snapshot prove the closure. An
+approval interrupted under v1.3.0 or later can be finished here, with the
+meaning it started with; only the recorded writer version may differ. A draft
+edited after such an interruption is approved anew: an approval takes effect
+only with the status write. `--dry-run` never finishes an interrupted closure;
+it reports `OPERATION_STAGED` or `AMBIGUOUS_STATE`.
+
 For `in-place-v1` closure and for `in-place-v2` abandonment or local closure,
 stage closing metadata before replacing proposal status. Status replacement
 commits closure. There is no move or INDEX write. Only an exact retry matching
 the reconstructed source snapshot, operation, destination and summary can
-resume a staged write or report `ALREADY_APPLIED`. `--dry-run` never finishes an
-interrupted closure; it reports `OPERATION_STAGED` or `AMBIGUOUS_STATE`. An
-approval interrupted under v1.3.0 or later can be finished here; only the
-recorded writer version may differ. A draft edited after such an interruption is
-approved anew: an approval takes effect only with the status write.
+resume a staged write or report `ALREADY_APPLIED`.
