@@ -232,6 +232,13 @@ class DeliveryRegressions(DeliveryCase):
                              (1, "ERROR_MACHINE_METADATA_INVALID"))
         self.assertFalse((self.path / ".sdd").exists())
         self.git("sparse-checkout", "disable")
+        self.git("rm", "-q", f"sdd/{NAME}/.sdd/metadata.json")
+        code, result = invoke(
+            self.root, ["approve", NAME, "--expected-snapshot", self.digest()]
+        )
+        self.assertEqual((code, result["errors"][0]["code"]),
+                         (1, "ERROR_MACHINE_METADATA_INVALID"))
+        self.git("checkout", "HEAD", "--", "sdd")
         self.approve()
         self.assertEqual(self.change()["workflow"], "in-place-v2")
 
