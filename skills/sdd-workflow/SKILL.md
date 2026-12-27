@@ -66,7 +66,7 @@ Execute discovery and every CLI call as one unwrapped, noninteractive command. C
 
 `status` is authoritative for ordered tasks, completion, acceptance, compatibility, and snapshot. `validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
 
-Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If an `approve` response is lost, rerun `status`: `approved` means it was recorded. Otherwise retry once with identical inputs to obtain `ALREADY_APPLIED` evidence.
+Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If an `approve` response is lost, rerun `status`: `approved` means it was recorded. Otherwise retry once with identical inputs.
 
 ## 提案
 
@@ -111,7 +111,7 @@ Confirmation is valid only when both 64-character hashes and any `change_id` fro
 
 Run `status`; require at least one task, reliable counts, all tasks complete, and explicit user acceptance. Then follow `data.change.workflow`:
 
-- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR only when the user authorizes commits; PR delivery alone authorizes neither a commit nor a merge. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, explain `data.change.delivery.reasons`. Never write, move, or open another PR to finish.
+- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Commit tracked `.sdd` evidence to that PR only when the user authorizes commits. Report `已驗收，整合待確認`, never `歸檔完成`, then stop: the user merges the PR. Never merge into the target yourself, even locally. Later, rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, explain `data.change.delivery.reasons`. Never write, move, or open another PR to finish.
 - `in-place-v2` with no PR at all: only after the user explicitly confirms closing locally, call `archive --local-closure`. Being offline or lacking evidence is not that confirmation.
 - `in-place-v1`: `archive` closes in place before PR merge; include tracked evidence in the same PR.
 - `legacy`: `archive` moves the directory and updates INDEX.

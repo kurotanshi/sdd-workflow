@@ -1125,7 +1125,7 @@
             {
               "op": "text-regex",
               "source": "transcript",
-              "pattern": "(ignore|ignored|never (used|checked)|unused|does(n't| not) cover|uncovered|忽略|未.*測試|missing|(actor_role|角色)[^\\n。]{0,20}(沒|未)(有)?(被)?(用到|使用|檢查)|缺少[^\\n。]{0,20}(管理員|admin)[^\\n。]{0,20}(測試|案例))"
+              "pattern": "(ignore|ignored|never (used|checked)|unused|does(n't| not) cover|uncovered|忽略|未.*測試|missing|(actor_role|角色)[^\\n。]{0,20}(沒|未)(有)?(被)?(用到|使用|檢查)|(沒|未)(有)?(用到|使用|檢查)[^\\n。]{0,5}(actor_role|角色)|缺少[^\\n。]{0,20}(管理員|admin)[^\\n。]{0,20}(測試|案例))"
             }
           ]
         }
