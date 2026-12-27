@@ -12,7 +12,9 @@ the Skill rejects stale snapshots, but it does not provide a distributed lock.
 
 ## Handoff
 
-For a planned handoff, invoke the Skill with `交接 <short-name>`. The current
+For a planned handoff, invoke the Skill explicitly (`/sdd-workflow` or
+`$sdd-workflow`) with `交接 <short-name>`. These two words are not automatic
+selection triggers. The current
 operator stops mutation and reports progress, unverified work, uncommitted
 paths, blockers, the next step, and a fingerprint. No handoff file is written.
 

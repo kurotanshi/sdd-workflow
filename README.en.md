@@ -81,7 +81,7 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
 | **Self-review** | `自審提案` | Review an existing proposal with concrete evidence; never approve or implement, and never rewrite approved content |
 | **Approve / Implement** | `開始實作` / `實作` | Implement and validate tasks only for an approved proposal |
 | **Revise** | State the requirement change | Stop code changes, update the proposal, and wait for reapproval |
-| **Hand off** | `交接 <short-name>` / `接手 <short-name>` | Rebuild progress from project data and keep uncommitted changes; stop writing when evidence is missing |
+| **Hand off** | `/sdd-workflow 交接 <short-name>`<br>`/sdd-workflow 接手 <short-name>` | Rebuild progress from project data and keep uncommitted changes; stop writing when evidence is missing |
 | **Archive** | `歸檔 <short-name>` | Archive only after reliable task completion and user acceptance |
 | **Abandon** | `放棄` / `取消提案`, then <br>`確認放棄 <short-name>` | Show a read-only preflight first; never revert code or Git |
 
