@@ -348,7 +348,7 @@ def _evaluate_target(
             f"{paths.relative}/{name}"
             for name, state in record_state(tip).items() if state == "missing"
         ]
-        if integrated is None and len(missing) < len(ARTIFACT_NAMES):
+        if integrated is None:
             delivery["missing_on_target"] = missing
         if not record_seen:
             reasons.append(
