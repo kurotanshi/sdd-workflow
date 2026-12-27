@@ -355,8 +355,11 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
         proposal = repository.relative(paths.proposal)
         names = [f"{repository.relative(paths.directory)}/{name}" for name in ARTIFACT_NAMES]
         theirs = repository.entries("@{upstream}", names)
+        archived = bool(
+            _archives(repository, paths, "@{upstream}") - _archives(repository, paths, "HEAD")
+        )
         if not worktree["unpushed_commits"]:
-            return theirs != repository.entries("HEAD", names)
+            return archived or theirs != repository.entries("HEAD", names)
         # Diverged history may only have been rebased or amended here. A version of
         # these files that this worktree never had is work done elsewhere, and
         # rewriting local history never legitimately drops a completed task.
@@ -366,12 +369,10 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
             return bool(done - _progress(paths.tasks.read_text("utf-8")))
         if theirs[proposal].oid is None:
             # Archiving moves the file, so its absence is progress once it was there.
-            return bool(repository.text(
+            return archived or bool(repository.text(
                 "--literal-pathspecs", "rev-list", "--max-count=1", "--full-history",
                 "HEAD..@{upstream}", "--", str(repository.top / proposal),
-            )) or bool(
-                _archives(repository, paths, "@{upstream}") - _archives(repository, paths, "HEAD")
-            )
+            ))
         return not repository.had_together(
             "HEAD", {path: item.oid for path, item in theirs.items()}
         )
@@ -491,13 +492,16 @@ def _known_version(
 
 
 def _index_oid(directory: Path, name: str) -> str:
-    """The object of a file that a sparse checkout leaves out, never of a deleted one."""
+    """The object of a file that was never checked out here, never of a deleted one."""
 
     repository = GitRepository(directory)
+    path = repository.relative(directory.resolve() / name)
     fields = repository.text(
         "--literal-pathspecs", "ls-files", "-t", "-s", "--", str(directory.resolve() / name)
     ).split()
-    if fields[:1] != ["S"]:
+    if not fields:
+        return repository.text("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
+    if fields[0] != "S":
         raise GitEvidenceError(f"{name} is missing from the worktree")
     return fields[2]
 
