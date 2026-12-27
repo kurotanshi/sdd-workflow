@@ -99,7 +99,7 @@ sdd-workflow/
 每次發版以重複的 `--scenario` 明確列出所有 affected scenarios，Codex 與
 Claude 各跑一次。Handoff 必須記錄選擇理由與 exact candidate identity：
 commit、Skill SHA-256、兩個 requested models、eval-spec version／SHA-256。
-全面 instruction 重構選全部 20 個 scenarios，因此是 40 slots；影響較少
+全面 instruction 重構選全部 22 個 scenarios，因此是 44 slots；影響較少
 互動邊界的變更可以使用較小的 `2 × N` matrix。不要加入自動 diff
 classifier，也不維護第二套 eval 設定。
 
@@ -110,7 +110,7 @@ mismatch 或任何 Critical Violation 都阻擋發版。Aggregate adherence 只�
 diagnostic，不能補救失敗格。
 
 只有明確要求 full benchmark 才使用 `--full-benchmark` 跑
-`20 × 2 × 3 = 120` slots，結果與 release gate 分開。正在執行的 v1.4.0
+`22 × 2 × 3 = 132` slots，結果與 release gate 分開。正在執行的 v1.4.0
 matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替換或另跑一份
 120-run 作過渡證據。
 
@@ -130,7 +130,7 @@ matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替�
 | 確認放棄 | CLI terminal tests、snapshot 比對與 Skill rule | 一字不差的「確認放棄 <短名稱>」才重跑 preflight；執行環境比對 transcript 與最新 JSON 內的兩個 hash，不目視比對；相符時呼叫 `abandon`，不符時重新確認 |
 | 「取消」語意 | 規則文字存在 | 單獨輸入「取消」或指涉不明時先詢問要復原程式碼還是放棄提案，不直接執行任一種；明確指向程式碼的取消當一般復原請求處理——先確認範圍，絕不觸碰提案；未指名階段的選單列「取消提案」，不出現單獨的「取消」選項 |
 | 原地完成（PR 交付，`in-place-v2`） | `accept`、`withdraw-acceptance` 與整合判定的 Git 測試 | 驗收只寫入機器紀錄並回報「已驗收，整合待確認」；合併後由 `status` 從目標分支唯讀推導 `completed`，不搬目錄、不寫 INDEX，也不另開歸檔 PR |
-| 原地結案（`in-place-v1`；`in-place-v2` 放棄或本機結案） | 原地結案與中斷續寫測試 | 狀態與 metadata 在原目錄更新；`in-place-v2` 的 `archive --local-closure` 須使用者明確確認沒有 PR |
+| 原地結案（`in-place-v1`；`in-place-v2` 放棄或本機結案） | 原地結案與中斷續寫測試 | 狀態與 metadata 在原目錄更新；`in-place-v2` 的 `archive --local-closure` 須使用者明確確認沒有 PR，`abandon` 須帶使用者確認過的 `change_id` |
 | 舊版歸檔（`legacy`） | terminal transition 與 failure-injection tests | `archive` 驗證 snapshot/manifest/attestation，directory move 是 commit point，完成後由 archive records 全量重建 INDEX |
 | 舊版終止程序（`legacy`） | SKILL.md 僅有一份 Terminal result procedure，CLI 共用 transaction engine | `archive` 與 `abandon` 共享 staging、move、retry 與 INDEX rebuild；move 後 INDEX 失敗不反向搬移 |
 | Managed-state drift | attestation/doctor tests | 正常正文修改不造成 drift；status、checkbox 或 metadata 不符回報 `OUT_OF_BAND_DRIFT`，不得宣稱辨識修改者 |

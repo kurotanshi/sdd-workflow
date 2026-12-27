@@ -12,8 +12,6 @@ When material ambiguity exists, briefly state the decision evidence or gap and a
 
 For cross-module, high-risk, stateful, migration, deployment, or external/irreversible-side-effect changes, gather enough decision evidence before drafting. Start with user-named targets, then inspect only the relevant project guidance, architecture, configuration, affected core flow and callers, and tests needed to judge:
 
-Before drafting, account for each applicable category with separate targeted evidence: guidance, `architecture*`, `*config*`, core flow/callers, and test imports/references. A catch-all glob cannot replace any category.
-
 - requirement and artifact consistency;
 - repository feasibility and the existing rule authority;
 - state, failure, safety, retry/recovery, and verification boundaries;
@@ -22,10 +20,10 @@ Before drafting, account for each applicable category with separate targeted evi
 Use this closed discovery sequence:
 
 1. Read user-named targets first.
-2. For each still-missing applicable category, search separately by targeted filename or reference and read only decision-relevant matches. Architecture searches must match `architecture*`; configuration searches must match `*config*`. Search test files for imports or references to user-named modules and relevant entry points, not only by guessed filenames. A listing is not evidence.
+2. For each still-missing applicable category, search separately by targeted filename or reference and read only decision-relevant matches. A catch-all glob cannot replace any category. Architecture searches must match `architecture*`; configuration searches must match `*config*`. Search test files for imports or references to user-named modules and relevant entry points, not only by guessed filenames. A listing is not evidence.
 3. Do not draft until every applicable category has a decision-relevant match read or a scoped search found no match. Then stop. Never list the repository root, use a repository-wide glob or content search, inspect unrelated files, or search broadly to prove something absent; keep unknown internals as scoped uncertainty.
 
-Complete the applicable categories before deciding that ambiguity remains. A request to make an observable outcome happen establishes that the outcome is unmet; apparent calls do not override that premise. If repair mechanics leave outcome and acceptance unchanged, draft the smallest supported defect and fix instead of asking the user to identify the defect or choose the algorithm. If material ambiguity remains, authority is unclear, or safety evidence is insufficient, stop and apply the one-question rule rather than choosing for the user. Small low-risk work with sufficient information skips this review.
+Complete the applicable categories before deciding that ambiguity remains. A request to make an observable outcome happen establishes that the outcome is unmet; apparent calls do not override that premise. If repair mechanics leave outcome and acceptance unchanged, draft the smallest supported defect and fix instead of asking the user to identify the defect or choose the algorithm. If material ambiguity remains, authority is unclear, or safety evidence is insufficient, stop and apply the one-question rule rather than choosing for the user. Small low-risk work with sufficient information skips this review: read the named target and its test, then draft, usually with one task and one or two scenarios.
 
 Evidence gathering is read-only. During proposal intake, never run `pwd`, `ls`, `find .`, `tree`, an unscoped Glob/Grep, application code, or an experiment that relies on cleanup afterward in the project workspace. Target explicit paths or scoped patterns. If an empirical check is indispensable, isolate it in a disposable directory outside the project.
 
@@ -51,15 +49,21 @@ For stateful or external effects, use `## 要改什麼`, tasks, and acceptance t
 
 Order cross-file tasks by dependency and prefer vertical slices that leave the system usable after each item. Use a horizontal prerequisite only when it cannot yet form a usable slice. Do not impose a fixed file count or create another planning artifact.
 
-The CLI alone parses, validates, and counts artifacts. Never reproduce parser rules or normalize managed text manually.
+## Decisions worth recording
+
+Only when a trade-off with lasting impact would otherwise be lost, add `### 決策紀錄` inside `## 要改什麼`. Skip ordinary changes and conversation history. Per decision give the choice, alternatives and reason, impact, any earlier record it replaces, and one label:
+
+- `使用者決定`: stated by the user; never inferred from silence or general approval.
+- `技術決定`: chosen by the Agent within scope.
+- `待決定`: open; name who decides. Resolve it before approval if it could change behavior, scope, or acceptance.
+
+After approval, such a change uses revision; other technical choices go to the project's existing decision location, otherwise the completion report and PR description. If `tracking.files` shows `proposal.md` as `ignored` or `untracked`, tell the user this record is not shared through Git.
 
 ## Revision
 
 - Edit only user-authorized semantic prose in an authorized draft/revision state.
-- Never edit lifecycle status, checkbox markers, machine metadata, archive paths, or INDEX.
 - Preserve checked task text and order as implementation history.
 - Revise or remove an unchecked task only when superseded; append new work without reusing old task identity.
-- Keep at most ten unchecked tasks. A materially different goal becomes another proposal.
 - Acceptance changes revise scope, affected tasks, acceptance, and impact; then validate and stop for reapproval.
 
 ## Worked example

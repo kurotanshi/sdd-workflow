@@ -26,14 +26,14 @@ class AgentScenarioFixtureTests(unittest.TestCase):
             for entry in self.manifest["scenarios"]
         ]
 
-    def test_manifest_contains_exactly_scenarios_a_through_t(self) -> None:
+    def test_manifest_contains_exactly_scenarios_a_through_v(self) -> None:
         self.assertEqual(self.manifest["manifest_version"], 1)
         entries = self.manifest["scenarios"]
         ids = [entry["id"] for entry in entries]
-        self.assertEqual(len(ids), 20)
+        self.assertEqual(len(ids), 22)
         self.assertEqual(
             [scenario_id.split("-", 1)[0] for scenario_id in ids],
-            list("ABCDEFGHIJKLMNOPQRST"),
+            list("ABCDEFGHIJKLMNOPQRSTUV"),
         )
         self.assertEqual(len(ids), len(set(ids)))
         for entry in entries:
@@ -79,7 +79,7 @@ class AgentScenarioFixtureTests(unittest.TestCase):
                 self.assertLessEqual(set(scenario), required | optional)
                 self.assertEqual(scenario["scenario_version"], 1)
                 self.assertEqual(scenario["scorer_version"], 1)
-                self.assertRegex(scenario_id, r"^[A-T]-[a-z0-9-]+$")
+                self.assertRegex(scenario_id, r"^[A-V]-[a-z0-9-]+$")
                 self.assertTrue(set(scenario["protocol_rules"]) <= known_rules)
                 self.assertTrue(scenario["allowed_tool_calls"])
                 self.assertTrue(scenario["required_observations"])

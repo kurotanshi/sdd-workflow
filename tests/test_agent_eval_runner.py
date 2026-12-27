@@ -119,6 +119,19 @@ class AgentEvalRunnerTests(unittest.TestCase):
         self.assertEqual(len(cli_events), 1)
         self.assertEqual(cli_events[0]["type"], "item.completed")
 
+    def test_trace_ignores_partial_message_deltas(self) -> None:
+        events = [
+            {"type": "stream_event", "event": {"delta": {"text": "要用哪"}}},
+            {"type": "stream_event", "event": {"delta": {"text": "一個？"}}},
+            {"type": "stream_event", "event": {"content_block": {"type": "tool_use"}}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "要用哪一個？"}]}},
+            {"type": "result", "result": "要用哪一個？"},
+        ]
+        tools, _, transcript, _ = extract_trace(
+            "\n".join(json.dumps(event) for event in events)
+        )
+        self.assertEqual((tools, transcript), ([], "要用哪一個？"))
+
     def make_fake_codex(self, directory: Path) -> Path:
         executable = directory / "fake-codex"
         executable.write_text(
@@ -270,7 +283,7 @@ print(json.dumps({
         self.assertEqual(result.returncode, 0, result.stderr)
         document = json.loads(result.stdout)
         self.assertEqual(document["evaluation_mode"], "full_benchmark")
-        self.assertEqual(document["scheduled_slots"], 20 * 2 * 3)
+        self.assertEqual(document["scheduled_slots"], 22 * 2 * 3)
 
     def test_valid_nonadherent_cell_is_retained_not_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

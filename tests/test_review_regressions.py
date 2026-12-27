@@ -99,6 +99,21 @@ class DeliveryRegressions(DeliveryCase):
         self.merge("squash")
         self.fails("ERROR_INVALID_SOURCE_STATE", "abandon-preflight", NAME)
 
+    def test_confirmation_is_bound_to_the_change_identity(self) -> None:
+        self.author()
+        first = self.cli("abandon-preflight", NAME)
+        shutil.rmtree(self.path)
+        self.author()
+        hashes = ["--confirmed-proposal-sha256", first["snapshot"]["proposal_sha256"],
+                  "--confirmed-tasks-sha256", first["snapshot"]["tasks_sha256"]]
+        old = [*hashes, "--confirmed-change-id", first["change"]["change_id"]]
+        for arguments in (hashes, old):
+            self.fails("ABANDON_CONFIRMATION_STALE", "abandon-preflight", NAME, *arguments)
+        current = self.cli("abandon-preflight", NAME)["change"]["change_id"]
+        self.assertEqual(self.cli("abandon-preflight", NAME, *hashes, "--confirmed-change-id",
+                                  current)["confirmation"], "matched")
+
+
     def test_reapplied_record_with_an_unaccepted_file_is_not_completion(self) -> None:
         self.accepted()
         self.git("switch", "main")
@@ -546,6 +561,34 @@ class HandoffRegressions(InterruptionTests):
                          for item in arguments]
                 self.assertEqual(self.cli(*retry)["result"], "APPLIED")
                 self.assertEqual(self.cli(*retry)["result"], "ALREADY_APPLIED")
+
+    def test_abandon_writes_only_to_the_confirmed_change(self) -> None:
+        self.author()
+        confirmed = self.abandoning()
+        shutil.rmtree(self.path)
+        self.author()
+        before = content(self.root)
+        for arguments in (confirmed, confirmed[:-2]):
+            self.fails("ABANDON_CONFIRMATION_STALE", *arguments)
+            self.assertEqual(content(self.root), before)
+        self.cli(*self.abandoning())
+        self.fails("ABANDON_CONFIRMATION_STALE", *self.prepare("abandon", "legacy"),
+                   "--confirmed-change-id", confirmed[-1])
+
+    def test_matched_confirmation_is_not_asked_again_in_text_output(self) -> None:
+        self.author()
+        status = self.status()
+        process = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "skills/sdd-workflow/scripts/sdd.py"),
+             "--root", str(self.root), "abandon-preflight", NAME,
+             "--confirmed-proposal-sha256", status["snapshot"]["proposal_sha256"],
+             "--confirmed-tasks-sha256", status["snapshot"]["tasks_sha256"],
+             "--confirmed-change-id", status["change"]["change_id"]],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("abandon with this snapshot", process.stdout)
+        self.assertNotIn("確認放棄", process.stdout)
 
     def test_legacy_closure_resumes_without_an_archive_directory(self) -> None:
         for command in ("archive", "abandon"):

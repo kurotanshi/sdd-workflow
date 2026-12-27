@@ -36,7 +36,7 @@ class OldRuntimeRejectionTests(ReleaseCase):
         self.author()
         if state in {"draft", "abandoned"}:
             if state == "abandoned":
-                self.cli("abandon", NAME, "--expected-snapshot", self.digest(), "--summary", "x")
+                self.cli(*self.abandoning())
             return
         self.approve()
         if state == "revising":

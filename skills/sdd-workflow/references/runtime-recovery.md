@@ -29,6 +29,7 @@ terminal recovery, or doctor finding.
 | `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
 | `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
 | `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
+| `request_new_confirmation` | The confirmed proposal changed; report the new preflight and ask for a new `確認放棄 <short-name>` |
 | `resume_operation` | Follow Takeover evidence below; run only the reported command and arguments |
 | `select_proposal_worktree` | Another worktree has completed tasks that are open here. Continue there, or ask which copy is authoritative; never redo or copy the work |
 | `review_upstream_progress` | The fetched upstream holds newer proposal progress. Report it and ask before updating this branch |
@@ -61,9 +62,12 @@ counts but structural, path, or schema errors remain blocking. Its report must:
 - request exact `確認放棄 <short-name>`.
 
 Execution requires those same values in the current conversation. Rerun
-preflight, compare each pair as exact strings in the execution environment,
-and use only the matching fresh snapshot digest. Never compare visually,
-substitute a fresh expected value, reuse another short name/session, or persist
+preflight with them as `--confirmed-proposal-sha256`,
+`--confirmed-tasks-sha256`, and, for a reported ID, `--confirmed-change-id`;
+the CLI compares them and refuses a changed or different proposal. Then pass
+the same `--confirmed-change-id` to `abandon`, which refuses to write without it. A blocking
+error means there is nothing to confirm yet; follow its action. Use only the snapshot digest returned with `confirmation: matched`.
+Never substitute a fresh value, reuse another short name/session, or persist
 confirmation in a file.
 
 ## Terminal result procedure

@@ -224,6 +224,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     preflight = commands.add_parser("abandon-preflight")
     preflight.add_argument("short_name")
+    preflight.add_argument("--confirmed-proposal-sha256")
+    preflight.add_argument("--confirmed-tasks-sha256")
+    preflight.add_argument("--confirmed-change-id")
     approve = commands.add_parser("approve")
     approve.add_argument("short_name")
     approve.add_argument("--expected-snapshot", required=True)
@@ -299,6 +302,8 @@ def build_parser() -> argparse.ArgumentParser:
         terminal.add_argument("--dry-run", action="store_true")
         if terminal_command == "archive":
             terminal.add_argument("--local-closure", action="store_true")
+        else:
+            terminal.add_argument("--confirmed-change-id")
     create = commands.add_parser("create")
     create.add_argument("short_name")
     accept = commands.add_parser("accept")
@@ -537,7 +542,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         )
     if namespace.command == "abandon-preflight":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
-        return _preflight_result(paths, _parse_paths(paths))
+        return _preflight_result(paths, _parse_paths(paths), _confirmed(namespace))
     if namespace.command == "repair-proposal-format":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         supplement = RecoverySupplement(
@@ -1046,6 +1051,11 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
                 "Git tracks this proposal's metadata but the worktree lacks it; "
                 f"restore it first: {paths.relative}/.sdd/metadata.json",
             )
+        if getattr(namespace, "confirmed_change_id", None) is not None:
+            raise TransitionError(
+                "ABANDON_CONFIRMATION_STALE", "request_new_confirmation",
+                f"{namespace.short_name} has no change_id; a different proposal was confirmed",
+            )
         if local_closure:
             raise UsageError(f"--local-closure applies only to {IN_PLACE_WORKFLOW} proposals")
         if not terminal and fixed_record(paths):
@@ -1053,6 +1063,12 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
         return
     metadata = load_in_place_metadata(paths)
     require_unique_identity(paths, metadata.change_id or "")
+    if namespace.command == "abandon" and namespace.confirmed_change_id != metadata.change_id:
+        raise TransitionError(
+            "ABANDON_CONFIRMATION_STALE", "request_new_confirmation",
+            "Pass the change_id the user confirmed as --confirmed-change-id; "
+            f"it does not name the current proposal {namespace.short_name}",
+        )
     if namespace.command == "archive" and not local_closure:
         raise TransitionError(
             "ERROR_LOCAL_CLOSURE_UNCONFIRMED", "accept_or_confirm_local_closure",
@@ -1674,6 +1690,15 @@ def _issue_from_diagnostic(diagnostic: Diagnostic) -> CliIssue:
     )
 
 
+def _confirmed(namespace: argparse.Namespace) -> dict[str, str | None] | None:
+    values = {
+        "proposal_sha256": namespace.confirmed_proposal_sha256,
+        "tasks_sha256": namespace.confirmed_tasks_sha256,
+        "change_id": namespace.confirmed_change_id,
+    }
+    return values if any(item is not None for item in values.values()) else None
+
+
 def _abandonment_blocker(record: ChangeRecord) -> CliIssue | None:
     """A decision the user cannot make by confirming abandonment."""
 
@@ -1691,7 +1716,7 @@ def _abandonment_blocker(record: ChangeRecord) -> CliIssue | None:
 
 
 def _preflight_result(
-    paths: ProposalPaths, parsed: ParsedProposal
+    paths: ProposalPaths, parsed: ParsedProposal, confirmed: dict[str, str | None] | None
 ) -> CommandResult:
     short_name = paths.directory.name
     record = describe_change(paths)
@@ -1731,6 +1756,20 @@ def _preflight_result(
     blocker = _abandonment_blocker(record)
     if blocker is not None:
         errors.append(blocker)
+    # A blocked proposal has nothing to confirm, so it never looks merely stale.
+    if confirmed is not None and not errors and parsed.snapshot is not None:
+        matches = confirmed == {
+            "proposal_sha256": parsed.snapshot.proposal_sha256,
+            "tasks_sha256": parsed.snapshot.tasks_sha256,
+            "change_id": record.change_id,
+        }
+        data["confirmation"] = "matched" if matches else "stale"
+        if not matches:
+            errors.append(CliIssue(
+                "ABANDON_CONFIRMATION_STALE", "request_new_confirmation",
+                "The proposal differs from the one the user was asked to confirm",
+                "error",
+            ))
     return CommandResult(
         command="abandon-preflight",
         data=data,
@@ -2140,6 +2179,8 @@ def _human_next_action(result: CommandResult, action: str | None) -> str:
     if result.command == "list":
         return "select one proposal"
     if result.command == "abandon-preflight":
+        if data.get("confirmation") == "matched":
+            return "abandon with this snapshot"
         return f"wait for exact confirmation: 確認放棄 {data.get('short_name')}"
     if result.command == "approve":
         return "implement the first incomplete task"
@@ -2195,6 +2236,8 @@ def _human_required_user_action(
         if data.get("task_count") == data.get("completed_count"):
             return "accept completed work before archive"
     if result.command == "abandon-preflight":
+        if data.get("confirmation") == "matched":
+            return "none"
         return f"reply exactly: 確認放棄 {data.get('short_name')}"
     if result.command == "begin-revision":
         return "review revised scope and explicitly approve it"

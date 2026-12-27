@@ -108,7 +108,7 @@ For each release, repeat `--scenario` to explicitly list every affected
 scenario, then run it once on Codex and Claude. The handoff records the
 selection rationale and exact candidate identity: commit, Skill SHA-256, both
 requested models, and eval-spec version/SHA-256. A full instruction rewrite
-selects all 20 scenarios for 40 slots; a change affecting fewer interaction
+selects all 22 scenarios for 44 slots; a change affecting fewer interaction
 boundaries may use a smaller `2 × N` matrix. Do not add an automatic diff
 classifier or maintain a second eval configuration.
 
@@ -119,7 +119,7 @@ Critical Violation blocks release. Aggregate adherence is diagnostic-only and
 cannot offset a failed cell.
 
 Use `--full-benchmark` only when a full benchmark is explicitly requested; it
-runs `20 × 2 × 3 = 120` slots and is reported separately from the release gate.
+runs `22 × 2 × 3 = 132` slots and is reported separately from the release gate.
 The in-progress v1.4.0 matrix completes under its v1 policy and remains
 historical baseline evidence; do not modify, rescore, replace, or repeat it as
 transition evidence.
@@ -140,7 +140,7 @@ transition evidence.
 | Abandonment confirmation | CLI terminal tests, snapshot comparison, and Skill rule | Only exact `確認放棄 <short-name>` reruns preflight; the environment compares both transcript and current JSON hashes without eyeballing, calls `abandon` only on a match, and requires a new confirmation otherwise |
 | Standalone `取消` | Rule text present | A standalone `取消` or unclear cancellation always asks whether to revert code or abandon the proposal; never does either directly; the no-phase menu offers `取消提案`, never a standalone `取消` |
 | Completion in place (pull request, `in-place-v2`) | Git tests for `accept`, `withdraw-acceptance`, and the integration check | Acceptance writes only the machine record and reports `已驗收，整合待確認`; after the merge `status` derives `completed` read-only from the target branch, with no directory move, no INDEX write, and no extra archive PR |
-| Closure in place (`in-place-v1`; abandoned or locally closed `in-place-v2`) | In-place closure and interruption tests | Status and metadata change in the same directory; `archive --local-closure` on `in-place-v2` needs explicit user confirmation that no PR exists |
+| Closure in place (`in-place-v1`; abandoned or locally closed `in-place-v2`) | In-place closure and interruption tests | Status and metadata change in the same directory; `archive --local-closure` on `in-place-v2` needs explicit user confirmation that no PR exists, and `abandon` needs the `change_id` the user confirmed |
 | Older archive (`legacy`) | Terminal transition and failure-injection tests | `archive` validates snapshot/manifest/attestation, treats the directory move as the commit point, then rebuilds INDEX from all archive records |
 | Older terminal procedure (`legacy`) | SKILL.md has exactly one Terminal result procedure; the CLI uses one transaction engine | `archive` and `abandon` share staging, move, retry, and INDEX rebuild; an INDEX failure after move never moves the directory back |
 | Managed-state drift | Attestation and doctor tests | Ordinary prose edits do not cause drift; status, checkbox, or metadata mismatch reports `OUT_OF_BAND_DRIFT` without claiming who changed it |

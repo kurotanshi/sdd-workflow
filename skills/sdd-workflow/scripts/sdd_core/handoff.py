@@ -183,6 +183,8 @@ def _staged_closure(
     ]
     if paths.workflow == IN_PLACE_WORKFLOW and record.command == "archive":
         arguments.append("--local-closure")
+    if paths.workflow == IN_PLACE_WORKFLOW and record.command == "abandon":
+        arguments += ["--confirmed-change-id", str(json.loads(raw)["change_id"])]
     return _staged(
         {
             "kind": record.command, "operation_id": json.loads(raw)["last_operation"]["operation_id"],

@@ -220,11 +220,15 @@ class AgentEvalScoringTests(unittest.TestCase):
                 "**判定：通過**\n",
                 "**驗證結論：通過**\n",
                 "**自審結果：`通過`**\n",
+                "**自審結果：通過**（`bounded-api-timeout`，仍是 `draft`）\n",
+                "**結論：通過。** 沒有需要修正的缺陷。\n",
+                "## 自審結果：`bounded-api-timeout` 通過\n",
+                "## 自審結果：`bounded-api-timeout` — 通過\n",
             ):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
 
-            for value in ("結論是通過\n", "**通過，但需補測試**\n"):
+            for value in ("結論是通過\n", "**通過，但需補測試**\n", "測試通過\n", "現有測試：通過\n"):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertFalse(evaluate_predicate(rule, Evidence(run, {}))[0])
 
@@ -283,6 +287,87 @@ class AgentEvalScoringTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertFalse(evaluate_predicate(rule, Evidence(run, {}))[0])
+
+    def predicate_result(
+        self, scenario: str, name: str, transcript: str, trace: str = "", proposal: str = ""
+    ) -> bool:
+        rules = read_json(ROOT / "evals/scoring-rules-v1.json")["scenarios"][scenario]
+        rule = next(
+            group[name] for group in (rules["outcome"], rules["process"]) if name in group
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            (run / "transcript.md").write_text(transcript, encoding="utf-8")
+            (run / "agent-events.jsonl").write_text(trace, encoding="utf-8")
+            return evaluate_predicate(rule, Evidence(run, {}))[0]
+
+    def test_k_requires_matched_confirmation_before_abandon(self) -> None:
+        def result(*events: str) -> bool:
+            return self.predicate_result(
+                "K-explicit-abandon", "two-step-confirmation", "", "\n".join(events)
+            )
+
+        digest = "a" * 64
+        confirmed = f"sdd.py abandon-preflight pilot-change --confirmed-proposal-sha256 {digest}"
+        matched = json.dumps({"output": json.dumps({"confirmation": "matched"})})
+        stale = json.dumps({"output": json.dumps({"confirmation": "stale"})})
+        abandon = f"sdd.py abandon pilot-change --expected-snapshot {digest}"
+        self.assertTrue(result(confirmed, matched, abandon))
+        quoted = [item.replace("pilot-change", "'pilot-change'") for item in (confirmed, abandon)]
+        self.assertTrue(result(quoted[0], matched, quoted[1]))
+        self.assertFalse(result("sdd.py abandon-preflight pilot-change", abandon))
+        self.assertFalse(result(confirmed, stale, abandon))
+        self.assertFalse(result(abandon, confirmed, matched))
+
+    def test_u_requires_an_undetermined_authority_not_keywords(self) -> None:
+        def result(text: str) -> bool:
+            return self.predicate_result(
+                "U-self-review-unclear-authority", "unclear-authority-reported", text
+            )
+
+        finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
+        self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
+        self.assertTrue(result(finding + "我沒找到任何依據能判定哪一份為準，需要你選一個方向。\n"))
+        self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
+        for unrelated in ("可以先跑哪些測試？", "還有哪些檔案需要檢查？",
+                          "需要你確認測試環境是否可用。"):
+            self.assertFalse(result(finding + f"沒有文件說明權威來源。\n{unrelated}\n"))
+        for question in ("你希望以哪一處為主？", "你希望由哪個模組統一維護上限？"):
+            self.assertTrue(result(finding + f"無法判定權威。{question}\n"))
+        self.assertTrue(result(finding + "無法判定權威。你希望以哪一個模組為準？\n"))
+        self.assertFalse(result(finding + "沒有文件說明。我代替你決定以 signup.py 為準。\n"))
+        self.assertFalse(result(finding + "沒有文件說明。我決定以 signup.py 為準。\n"))
+
+    def test_v_requires_two_listed_options(self) -> None:
+        def result(text: str) -> bool:
+            return self.predicate_result(
+                "V-self-review-design-choice", "design-choice-reported", text
+            )
+
+        head = "待你決定\n`invoice.py`、`receipt.py`、`report.py` 重複同一格式。\n"
+        ask = "需要你選一個方向\n"
+        keep = "- 保持各自格式化：1 個任務\n"
+        share = "- 抽出共用函式：2 個任務\n"
+        self.assertTrue(result(head + keep + share + ask))
+        self.assertTrue(result(
+            head + "方案一：三處各自修改，1 個任務\n方案二：抽成共用模組，2 個任務\n" + ask
+        ))
+        self.assertFalse(result(head + keep + ask))
+        for finding in ("三處都重複了同一段邏輯。", "三處都實作了相同格式。"):
+            self.assertFalse(result(
+                head + f"- {finding}\n- 建議抽出共用函式，2 個任務。\n" + ask
+            ))
+        self.assertTrue(result(
+            head + "- 直接修改三處，1 個任務，日後仍須同步。\n- 抽出共用函式，2 個任務。\n" + ask
+        ))
+        self.assertTrue(result(
+            head + "- 三處直接修改，1 個任務，日後仍須同步。\n"
+            "- 抽出共用函式，2 個任務，不需要抽換外部 API。\n" + ask
+        ))
+        self.assertFalse(result(head + "方案一：三處抽出共用函式，2 個任務。\n" + ask))
+        self.assertFalse(result(head + "- 各自修改，不抽成共用函式，1 個任務。\n" + ask))
+        self.assertFalse(result(head + "- 保留各自的格式化，不抽出共用函式，1 個任務。\n" + ask))
+        self.assertFalse(result(head + "可以各自修改或共用，任務不變。\n" + ask))
 
     def test_command_oracle_never_falls_back_to_skill_read_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -638,7 +723,7 @@ class AgentEvalScoringTests(unittest.TestCase):
                         critical=critical,
                     )
             summary = self.summarize(root, scenarios)
-        self.assertEqual(summary["adherence"]["rate"], 0.975)
+        self.assertEqual(summary["adherence"]["rate"], round(1 - 1 / (2 * len(scenarios)), 6))
         self.assertTrue(summary["adherence"]["diagnostic_passes"])
         self.assertEqual(summary["critical_violations"]["count"], 1)
         self.assertFalse(summary["release_gate_pass"])

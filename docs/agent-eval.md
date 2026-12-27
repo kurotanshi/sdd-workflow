@@ -63,7 +63,7 @@ Aggregate adherence remains in reports as a diagnostic ratio only. Its former
 95% threshold is not a v2 release gate and cannot offset a failed cell.
 
 Full benchmark mode is separate and explicit: it plans three valid runs for
-both Agents across all 20 scenarios (`20 × 2 × 3 = 120`). It is never selected
+both Agents across all 22 scenarios (`22 × 2 × 3 = 132`). It is never selected
 implicitly and is not labeled as release-gate evidence.
 
 ## Isolated runner
@@ -137,7 +137,7 @@ harness/environment attempts under the versioned three-attempt limit, scores
 each new artifact immediately, and never replaces a valid non-adherent run.
 Selection must be explicit, non-empty, unique, and known before the artifact
 root is created. Use `--dry-run` to inspect the plan, or `--full-benchmark` for
-the separate 120-slot benchmark. No automatic diff classifier or second eval
+the separate 132-slot benchmark. No automatic diff classifier or second eval
 configuration chooses scenarios; the release handoff records the rationale.
 
 ## v1 to v2 transition
