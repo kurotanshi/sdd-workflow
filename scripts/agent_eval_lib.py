@@ -417,6 +417,9 @@ def extract_trace(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str, Any
     observed_models: set[str] = set()
 
     for event in events:
+        # Partial-message deltas repeat the complete events that follow them.
+        if event.get("type") == "stream_event":
+            continue
         serialized = json.dumps(event, ensure_ascii=False, sort_keys=True)
         lowered = serialized.lower()
         if any(

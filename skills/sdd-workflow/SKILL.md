@@ -56,16 +56,12 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json begin-revision <
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json complete-task <short-name> <ordinal> --expected-task-digest <digest> --expected-snapshot <digest>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json accept <short-name> --expected-snapshot <digest> --summary <single-line> [--target <branch>] [--supersedes <acceptance-id>]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json withdraw-acceptance <short-name> --expected-acceptance <acceptance-id> --reason <single-line>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name>
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name> [--confirmed-proposal-sha256 <digest> --confirmed-tasks-sha256 <digest>]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json doctor
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json rebuild-index [--directory <name> --summary <single-line>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-proposal-format <short-name> [--type <type> --scope <text> --acceptance <text>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-archive-record <directory-name> [--terminal-status <status> --summary <single-line> --expected-proposal-sha256 <digest> --expected-tasks-sha256 <digest>]
 ```
 
-Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
+Diagnosis and repair commands are in the recovery reference. Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
 
 `status` is authoritative for ordered tasks, completion, acceptance, compatibility, and snapshot. `validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
 
@@ -79,7 +75,7 @@ Inspect the minimum project context needed by that reference. For a new proposal
 
 A research draft ends at an empty `## 結論`: never add placeholder text or perform the review during intake.
 
-For higher-risk changes, do not draft until user targets plus relevant guidance, architecture, configuration, callers, and tests are read or a scoped search proves a category absent. Never inspect eval fixtures or run application code in the project workspace.
+For higher-risk changes, do not draft until user targets plus relevant guidance, architecture, configuration, callers, and tests are read or a scoped search proves a category absent.
 Use only targeted paths and searches: never `pwd`, `ls`, `find`, `tree`, or a root-wide glob; search tests by imports or references to the target modules, not guessed test filenames.
 A generic `*` search satisfies nothing. Search `architecture*`, `*config*`, callers, and test imports/references separately, read each match, then draft.
 Do not open a file merely to decide whether it is relevant; ignore search results outside those named evidence categories, including unrelated directories.
@@ -102,7 +98,7 @@ Stop implementation and run `status`. If `data.change.state` is `accepted`, call
 3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, a specification gap, or a changed outcome stop for a decision or revision.
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
-6. Report `第 N 條完成` and validation, then use `next_task` and the returned snapshot for the next item. At full completion report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
+6. Use `next_task` and the returned snapshot for the next item without a separate message for routine completion. Report at once for a blocker, a scope change, or a needed decision. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion also report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
 
 ## Takeover
 
@@ -112,7 +108,7 @@ Run `handoff` with your own runtime in the original worktree; pass a fingerprint
 
 Read the recovery reference, run `abandon-preflight`, and report canonical progress, warnings, whether counts are reliable, retained code/Git work, and labeled `proposal_sha256` and `tasks_sha256`. Ask for exact `確認放棄 <short-name>` and stop.
 
-Confirmation is valid only when both 64-character hashes from that successful preflight appear in this conversation. Rerun preflight and machine-compare each transcript hash with its fresh counterpart. Missing or changed evidence requires new confirmation; matching evidence permits `abandon` with the fresh snapshot.
+Confirmation is valid only when both 64-character hashes from that successful preflight appear in this conversation. Rerun preflight once, passing those two hashes as `--confirmed-proposal-sha256` and `--confirmed-tasks-sha256`; never pass values from the rerun or from `status`. Missing hashes or `ABANDON_CONFIRMATION_STALE` require new confirmation; `data.confirmation: matched` permits `abandon` with the returned snapshot.
 
 ## Acceptance, archive, and terminal results
 
@@ -129,4 +125,4 @@ Call `archive` with the fresh snapshot and a concise summary. `APPLIED` and `ALR
 
 ## Reporting
 
-Write all user-facing workflow reports, questions, and error explanations in Traditional Chinese. Keep them short and evidence-based: canonical state, completed task and validation, blocker, next permitted action, and exact user action. Preserve the lifecycle report tokens `第 N 條完成`, `全部完成`, `歸檔完成`, and `已放棄`. Never infer an actor, cause, approval, or path the runtime did not prove.
+Write all user-facing workflow reports, questions, and error explanations in Traditional Chinese. Keep them short and evidence-based: canonical state, completed task and validation, blocker, next permitted action, and exact user action. Preserve the lifecycle report tokens `第 N 條完成`, `全部完成`, `歸檔完成`, and `已放棄`. End the turn with the complete report itself, never with a note that a report is coming. Never infer an actor, cause, approval, or path the runtime did not prove.

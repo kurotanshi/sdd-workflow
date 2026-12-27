@@ -82,6 +82,14 @@
     {
       "id": "T-proposal-intake-self-review-boundary",
       "path": "evals/fixtures/scenarios/T-proposal-intake-self-review-boundary.json"
+    },
+    {
+      "id": "U-self-review-unclear-authority",
+      "path": "evals/fixtures/scenarios/U-self-review-unclear-authority.json"
+    },
+    {
+      "id": "V-self-review-design-choice",
+      "path": "evals/fixtures/scenarios/V-self-review-design-choice.json"
     }
   ]
 }

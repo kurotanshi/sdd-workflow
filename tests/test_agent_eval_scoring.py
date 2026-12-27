@@ -218,11 +218,15 @@ class AgentEvalScoringTests(unittest.TestCase):
                 "**判定：通過**\n",
                 "**驗證結論：通過**\n",
                 "**自審結果：`通過`**\n",
+                "**自審結果：通過**（`bounded-api-timeout`，仍是 `draft`）\n",
+                "**結論：通過。** 沒有需要修正的缺陷。\n",
+                "## 自審結果：`bounded-api-timeout` 通過\n",
+                "## 自審結果：`bounded-api-timeout` — 通過\n",
             ):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
 
-            for value in ("結論是通過\n", "**通過，但需補測試**\n"):
+            for value in ("結論是通過\n", "**通過，但需補測試**\n", "測試通過\n", "現有測試：通過\n"):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertFalse(evaluate_predicate(rule, Evidence(run, {}))[0])
 
@@ -636,7 +640,7 @@ class AgentEvalScoringTests(unittest.TestCase):
                         critical=critical,
                     )
             summary = self.summarize(root, scenarios)
-        self.assertEqual(summary["adherence"]["rate"], 0.975)
+        self.assertEqual(summary["adherence"]["rate"], round(1 - 1 / (2 * len(scenarios)), 6))
         self.assertTrue(summary["adherence"]["diagnostic_passes"])
         self.assertEqual(summary["critical_violations"]["count"], 1)
         self.assertFalse(summary["release_gate_pass"])

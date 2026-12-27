@@ -16,7 +16,7 @@ sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
 sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST]
-sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME
+sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST]
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
 sdd.py [--root PATH] [--json] complete-task SHORT_NAME TASK_NUMBER --expected-task-digest DIGEST --expected-snapshot DIGEST
@@ -59,7 +59,7 @@ JSON mode uses the same exit status as human mode. A nonzero exit does not make 
 - `list` prints sorted candidate short names and never selects one.
 - `validate` prints a valid summary for each checked candidate; format errors are written to stderr and make the command exit `1`.
 - `status` prints short name, adapter, status, type, completed/total tasks, count reliability, and snapshot digest.
-- `abandon-preflight` prints progress, the non-revert warning, and separate labeled 64-character lowercase SHA-256 values for `proposal.md` and `tasks.md`. Task-format diagnostics degrade counts to unreliable warnings instead of blocking preflight. Structural, path, or unsupported-schema failures remain blocking.
+- `abandon-preflight` prints progress, the non-revert warning, and separate labeled 64-character lowercase SHA-256 values for `proposal.md` and `tasks.md`. Task-format diagnostics degrade counts to unreliable warnings instead of blocking preflight. Structural, path, or unsupported-schema failures remain blocking. When the hashes the user confirmed are passed back, the CLI reports `confirmation: matched`, or fails with `ABANDON_CONFIRMATION_STALE`. Both hashes are required for a match.
 - `--version` prints engine version and the supported schema range.
 - Lifecycle command output ends with labeled `current state`, `next action`, `blocked reason`, `required user action`, and `authoritative path` fields. Successful guidance is written to stdout; blocking guidance accompanies errors on stderr. A committed terminal transition remains reported as completed/abandoned when only the derived INDEX is stale.
 - Guidance is derived from the same command result but is not a machine contract. Automation continues to use `--json`, stable `code`/`action`, and the versioned envelope.
@@ -276,6 +276,7 @@ row without a directory is never reported as closed.
 | A recorded write was interrupted before commit (warning) | `OPERATION_STAGED` | `resume_operation` |
 | The project changed after a handoff summary (warning) | `HANDOFF_SUMMARY_STALE` | `use_current_evidence` |
 | Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
+| The proposal changed after the abandonment preflight the user confirmed | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
 | The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
 | Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |

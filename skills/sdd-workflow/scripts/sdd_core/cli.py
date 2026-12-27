@@ -219,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     preflight = commands.add_parser("abandon-preflight")
     preflight.add_argument("short_name")
+    preflight.add_argument("--confirmed-proposal-sha256")
+    preflight.add_argument("--confirmed-tasks-sha256")
     approve = commands.add_parser("approve")
     approve.add_argument("short_name")
     approve.add_argument("--expected-snapshot", required=True)
@@ -522,7 +524,10 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         )
     if namespace.command == "abandon-preflight":
         parsed = _parse_one(root.path, namespace.short_name)
-        return _preflight_result(namespace.short_name, parsed)
+        return _preflight_result(
+            namespace.short_name, parsed,
+            namespace.confirmed_proposal_sha256, namespace.confirmed_tasks_sha256,
+        )
     if namespace.command == "repair-proposal-format":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         supplement = RecoverySupplement(
@@ -1630,7 +1635,12 @@ def _issue_from_diagnostic(diagnostic: Diagnostic) -> CliIssue:
     )
 
 
-def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
+def _preflight_result(
+    short_name: str,
+    parsed: ParsedProposal,
+    confirmed_proposal: str | None = None,
+    confirmed_tasks: str | None = None,
+) -> CommandResult:
     base = _outcome_result(
         "abandon-preflight",
         short_name,
@@ -1663,6 +1673,19 @@ def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
     data["completed_tasks"] = [
         task["text"] for task in data.get("tasks", []) if task["completed"]
     ]
+    confirmed = (confirmed_proposal, confirmed_tasks)
+    if confirmed != (None, None):
+        current = parsed.snapshot
+        matches = current is not None and confirmed == (
+            current.proposal_sha256, current.tasks_sha256
+        )
+        data["confirmation"] = "matched" if matches else "stale"
+        if not matches:
+            errors.append(CliIssue(
+                "ABANDON_CONFIRMATION_STALE", "request_new_confirmation",
+                "The proposal differs from the one the user was asked to confirm",
+                "error",
+            ))
     return CommandResult(
         command="abandon-preflight",
         data=data,
@@ -1828,7 +1851,8 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             stdout.write(f"proposal.md sha256: {snapshot['proposal_sha256']}\n")
             stdout.write(f"tasks.md sha256: {snapshot['tasks_sha256']}\n")
             stdout.write(f"snapshot digest: {snapshot['snapshot_digest']}\n")
-        stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
+        if result.data.get("confirmation") != "matched":
+            stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
     elif result.command == "approve" and result.data:
         stdout.write(
             f"{result.data['short_name']}: approved "

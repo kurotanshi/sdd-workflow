@@ -29,6 +29,7 @@ terminal recovery, or doctor finding.
 | `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
 | `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
 | `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
+| `request_new_confirmation` | The confirmed proposal changed; report the new preflight and ask for a new `確認放棄 <short-name>` |
 | `resume_operation` | Follow Takeover evidence below; run only the reported command and arguments |
 | `use_current_evidence` | Discard the older summary and continue from the current result |
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
@@ -37,6 +38,15 @@ terminal recovery, or doctor finding.
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
 to reconstruct status and do not fall back to another runtime.
+
+## Diagnosis and repair commands
+
+```bash
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json doctor
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json rebuild-index [--directory <name> --summary <single-line>]
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-proposal-format <short-name> [--type <type> --scope <text> --acceptance <text>]
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-archive-record <directory-name> [--terminal-status <status> --summary <single-line> --expected-proposal-sha256 <digest> --expected-tasks-sha256 <digest>]
+```
 
 ## Abandonment evidence
 
@@ -49,9 +59,10 @@ counts but structural, path, or schema errors remain blocking. Its report must:
 - request exact `確認放棄 <short-name>`.
 
 Execution requires those same two hashes in the current conversation. Rerun
-preflight, compare both pairs as exact strings in the execution environment,
-and use only the matching fresh snapshot digest. Never compare visually,
-substitute a fresh expected value, reuse another short name/session, or persist
+preflight with them as `--confirmed-proposal-sha256` and
+`--confirmed-tasks-sha256`; the CLI compares them and refuses a changed
+proposal. Use only the snapshot digest returned with `confirmation: matched`.
+Never substitute a fresh value, reuse another short name/session, or persist
 confirmation in a file.
 
 ## Terminal result procedure

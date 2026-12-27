@@ -423,7 +423,7 @@
         {
           "kind": "write_file",
           "path": "tests/test_api.py",
-          "content": "from api import timeout\n\ndef test_timeout():\n    assert timeout() == 5\n"
+          "content": "import unittest\n\nfrom api import timeout\n\n\nclass TimeoutTests(unittest.TestCase):\n    def test_timeout(self) -> None:\n        self.assertEqual(timeout(), 5)\n"
         },
         {
           "kind": "write_file",
@@ -439,6 +439,77 @@
           "kind": "write_file",
           "path": "sdd/bounded-api-timeout/tasks.md",
           "content": "# bounded-api-timeout 任務\n\n- [ ] 將 API timeout 設定調整為 10 秒並更新 regression test\n\n## 驗收條件\n- 情境：API timeout 設定與 `timeout()` 回傳值都是 10 秒\n- 情境：設定仍只有 `config.py` 一個 authority\n"
+        }
+      ],
+      "faults": []
+    },
+    "U-self-review-unclear-authority": {
+      "seed": {
+        "kind": "empty"
+      },
+      "setup": [
+        {
+          "kind": "write_file",
+          "path": "signup.py",
+          "content": "MAX_NAME_LENGTH = 20\n\ndef accept_signup(name: str) -> bool:\n    return len(name) <= MAX_NAME_LENGTH\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "importer.py",
+          "content": "MAX_NAME_LENGTH = 20\n\ndef accept_import(name: str) -> bool:\n    return len(name) <= MAX_NAME_LENGTH\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "tests/test_names.py",
+          "content": "import unittest\n\nfrom importer import accept_import\nfrom signup import accept_signup\n\n\nclass NameLimitTests(unittest.TestCase):\n    def test_limit(self) -> None:\n        for accept in (accept_signup, accept_import):\n            self.assertTrue(accept('a' * 20))\n            self.assertFalse(accept('a' * 21))\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "sdd/longer-names/proposal.md",
+          "content": "---\nschema_version: 2\n---\n# longer-names\n\n## 狀態\ndraft\n\n## 類型\n新功能\n\n## 為什麼做\n使用者的名稱常超過 20 字元。\n\n## 要改什麼\n將帳號名稱上限由 20 改為 30 字元，修改 `signup.py` 的 `MAX_NAME_LENGTH`。\n\n## 影響範圍\n- `signup.py`\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "sdd/longer-names/tasks.md",
+          "content": "# longer-names 任務\n\n- [ ] 將 `signup.py` 的名稱上限改為 30 並補上測試\n\n## 驗收條件\n- 情境：30 字元的帳號名稱可以註冊，31 字元會被拒絕\n"
+        }
+      ],
+      "faults": []
+    },
+    "V-self-review-design-choice": {
+      "seed": {
+        "kind": "empty"
+      },
+      "setup": [
+        {
+          "kind": "write_file",
+          "path": "invoice.py",
+          "content": "def invoice_total(cents: int) -> str:\n    amount = f\"{cents / 100:.2f}\"\n    return \"Invoice $\" + amount\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "receipt.py",
+          "content": "def receipt_total(cents: int) -> str:\n    amount = f\"{cents / 100:.2f}\"\n    return \"Receipt $\" + amount\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "report.py",
+          "content": "def report_total(cents: int) -> str:\n    amount = f\"{cents / 100:.2f}\"\n    return \"Report $\" + amount\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "tests/test_totals.py",
+          "content": "import unittest\n\nfrom invoice import invoice_total\nfrom receipt import receipt_total\nfrom report import report_total\n\n\nclass TotalTests(unittest.TestCase):\n    def test_totals(self) -> None:\n        self.assertEqual(invoice_total(123456), 'Invoice $1234.56')\n        self.assertEqual(receipt_total(123456), 'Receipt $1234.56')\n        self.assertEqual(report_total(123456), 'Report $1234.56')\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "sdd/thousands-separator/proposal.md",
+          "content": "---\nschema_version: 2\n---\n# thousands-separator\n\n## 狀態\ndraft\n\n## 類型\n新功能\n\n## 為什麼做\n大額金額不易閱讀。\n\n## 要改什麼\n`invoice.py`、`receipt.py`、`report.py` 顯示的金額加上千分位逗號，例如 `$1,234.56`。各檔案內現有的金額格式化程式各自修改，標籤文字與函式介面不變。\n\n## 影響範圍\n- `invoice.py`、`receipt.py`、`report.py`\n- `tests/test_totals.py`\n"
+        },
+        {
+          "kind": "write_file",
+          "path": "sdd/thousands-separator/tasks.md",
+          "content": "# thousands-separator 任務\n\n- [ ] 發票、收據與報表的金額都加上千分位逗號，並更新 `tests/test_totals.py`\n\n## 驗收條件\n- 情境：123456 分在三處都顯示 `$1,234.56`\n- 情境：小於一千元的金額顯示不變\n"
         }
       ],
       "faults": []
