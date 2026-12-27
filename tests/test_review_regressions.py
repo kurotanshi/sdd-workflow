@@ -213,11 +213,38 @@ class DeliveryRegressions(DeliveryCase):
                     self.assertEqual(self.change()["delivery"]["reasons"],
                                      ["unaccepted_changes_in_integration"])
         self.git("rm", "-q", "extra.txt")
-        self.git("rm", "-q", files[-1])
-        self.commit("remove both")
-        self.git("checkout", "feature", "--", files[-1])
         self.commit("only accepted files remain")
         self.assertEqual(self.change()["state"], "completed")
+
+    def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
+        def write(message: str, **files: str) -> None:
+            for name, text in files.items():
+                (self.root / f"{name}.txt").write_text(text)
+            self.commit(message)
+
+        for overwritten in (False, True):
+            with self.subTest(overwritten=overwritten):
+                self.setUp()
+                self.accepted()
+                self.git("switch", "main")
+                if overwritten:
+                    self.git("checkout", "feature", "--", "app.txt")
+                write("mixed", other="v2", **({} if overwritten else {"app": "temporary\n"}))
+                if overwritten:
+                    write("restore", other="base\n")
+                    write("independent", other="v3")
+                    self.git("switch", "feature")
+                    self.git("merge", "--no-edit", "main")
+                    write("regenerated", other="base\n")
+                    self.merge("merge")
+                else:
+                    write("restore", app="base\n")
+                    self.merge("merge")
+                change = self.change()
+                self.assertEqual((change["state"], change["delivery"]["reasons"]), (
+                    ("accepted", ["unaccepted_changes_in_integration"]) if overwritten
+                    else ("completed", [])
+                ))
 
     def test_full_revert_keeps_the_completed_history(self) -> None:
         self.repository()
@@ -688,7 +715,22 @@ class HandoffRegressions(InterruptionTests):
         # An interrupted closure here must not hide the other scope either.
         self.kill(1, self.abandoning())
         self.assertEqual(self.blocked("HANDOFF_APPROVAL_DIVERGED")["next_step"], "stop")
+        kept = other.read_bytes()
+        other.unlink()
+        self.blocked("HANDOFF_APPROVAL_DIVERGED")
+        other.write_bytes(kept)
         self.assertEqual(self.ready("--use-this-worktree")["next_step"], "resume_operation")
+
+    def test_two_open_revisions_of_one_approval_need_a_choice(self) -> None:
+        linked = self.linked()
+        for root in (self.root, linked):
+            self.cli("begin-revision", NAME, "--expected-snapshot",
+                     self.status(root=root)["snapshot"]["snapshot_digest"], root=root)
+        self.assertEqual(self.ready()["next_step"], "request_approval")
+        tasks = linked / "sdd" / NAME / "tasks.md"
+        tasks.write_text(tasks.read_text().replace("第一項", "另一個第一項"))
+        self.blocked("HANDOFF_APPROVAL_DIVERGED")
+        self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
 
     def test_open_revision_elsewhere_blocks_the_old_scope(self) -> None:
         linked = self.linked()
