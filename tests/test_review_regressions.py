@@ -193,6 +193,32 @@ class DeliveryRegressions(DeliveryCase):
         self.commit("only accepted files remain")
         self.assertEqual(self.change()["state"], "completed")
 
+    def test_unaccepted_change_may_be_continued_and_then_undone(self) -> None:
+        self.accepted()
+        self.git("switch", "main")
+        for name, other in (("app.txt", "v2"), ("new.txt", "v3")):
+            self.git("checkout", "feature", "--", name)
+            (self.root / "other.txt").write_text(other)
+            self.commit(name)
+        self.git("checkout", "feature", "--", "sdd", "other.txt")
+        self.commit("record, and other.txt as it was")
+        self.assertEqual(self.change()["state"], "completed")
+
+    def test_product_file_named_like_a_proposal_file_is_still_product(self) -> None:
+        self.repository()
+        self.finished()
+        (self.root / "tasks.md").write_text("product\n")
+        self.commit("feature")
+        self.accept()
+        self.commit("record")
+        self.git("switch", "main")
+        self.git("checkout", "feature", "--", "sdd")
+        (self.root / "tasks.md").write_text("something else\n")
+        self.commit("only the record")
+        change = self.change()
+        self.assertEqual((change["state"], change["delivery"]["reasons"]),
+                         ("accepted", ["accepted_product_not_found"]))
+
     def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
         def write(message: str, **files: str) -> None:
             for name, text in files.items():
@@ -208,7 +234,6 @@ class DeliveryRegressions(DeliveryCase):
                     self.git("checkout", "feature", "--", "app.txt")
                 write("mixed", other="v2", **({} if overwritten else {"app": "temporary\n"}))
                 if overwritten:
-                    write("restore", other="base\n")
                     write("independent", other="v3")
                     self.git("switch", "feature")
                     self.git("merge", "--no-edit", "main")

@@ -128,16 +128,7 @@ class GitRepository:
             raise GitEvidenceError("target history is unavailable")
         return tuple(_decode(result.stdout).split())
 
-    def history_blobs(self, commit: str, paths: Iterable[str]) -> set[str]:
-        """Every object these paths ever pointed to in the history of a commit."""
-
-        listing = self.raw(
-            "--literal-pathspecs", "rev-list", "--objects", "--full-history", commit,
-            "--", *[str(self.top / item) for item in paths],
-        ).decode("utf-8", "surrogateescape")
-        return {row.split(" ", 1)[0] for row in listing.splitlines()}
-
-    def had_together(self, commit: str, blobs: dict[str, str]) -> bool:
+    def had_together(self, commit: str, blobs: dict[str, str | None]) -> bool:
         """Whether one version in the history of a commit held all these objects."""
 
         log = self.raw(
