@@ -137,6 +137,18 @@ class GitRepository:
         ).decode("utf-8", "surrogateescape")
         return {row.split(" ", 1)[0] for row in listing.splitlines()}
 
+    def had_together(self, commit: str, blobs: dict[str, str]) -> bool:
+        """Whether one version in the history of a commit held all these objects."""
+
+        log = self.raw(
+            "--literal-pathspecs", "rev-list", "--full-history", commit,
+            "--", *[str(self.top / path) for path in blobs],
+        )
+        return any(
+            {path: item.oid for path, item in self.entries(found, blobs).items()} == blobs
+            for found in _decode(log).split()
+        )
+
     def branch_was_at(self, commit: str) -> bool:
         """Whether the current branch itself once pointed to a commit, per its reflog."""
 

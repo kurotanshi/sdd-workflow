@@ -33,7 +33,7 @@ _ROW = re.compile(
 )
 # Older proposals may use the same heading for ordinary prose.
 _ROW_START = re.compile(r"^`?T[1-9][0-9]?\b")
-_BRANCH = re.compile(r"/(?P<id>T[1-9][0-9]?)-(?P<dispatch>[0-9a-f]{12})(?:-[^/]+)?$")
+_BRANCH = re.compile(r"/(?P<id>T[1-9][0-9]?)-(?P<dispatch>[0-9a-f]{12})[^/]*$")
 _OUTSTANDING = frozenset({"delivered", "merged_not_recorded", "not_delivered"})
 _QUOTED = re.compile(r"`([^`]+)`")
 

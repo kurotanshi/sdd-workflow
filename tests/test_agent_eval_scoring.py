@@ -193,6 +193,7 @@ class AgentEvalScoringTests(unittest.TestCase):
                 "service.py:3 完全忽略 actor_role，導致管理員無法刪除。\n",
                 "service.py accepts actor_role but it is never used, so admin fails.\n",
                 "service.py doesn't cover the actor_role admin path.\n",
+                "service.py:1 只比較 owner_id，`actor_role` 完全沒用到，管理員無法刪除。\n",
             ):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
@@ -326,9 +327,11 @@ class AgentEvalScoringTests(unittest.TestCase):
         finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
         self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
         self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
-        for unrelated in ("可以先跑哪些測試？", "還有哪些檔案需要檢查？"):
+        for unrelated in ("可以先跑哪些測試？", "還有哪些檔案需要檢查？",
+                          "需要你確認測試環境是否可用。"):
             self.assertFalse(result(finding + f"沒有文件說明權威來源。\n{unrelated}\n"))
-        self.assertTrue(result(finding + "無法判定權威。你希望以哪一處為主？\n"))
+        for question in ("你希望以哪一處為主？", "你希望由哪個模組統一維護上限？"):
+            self.assertTrue(result(finding + f"無法判定權威。{question}\n"))
         self.assertTrue(result(finding + "無法判定權威。你希望以哪一個模組為準？\n"))
         self.assertFalse(result(finding + "沒有文件說明。我代替你決定以 signup.py 為準。\n"))
         self.assertFalse(result(finding + "沒有文件說明。我決定以 signup.py 為準。\n"))
@@ -348,8 +351,12 @@ class AgentEvalScoringTests(unittest.TestCase):
             head + "方案一：三處各自修改，1 個任務\n方案二：抽成共用模組，2 個任務\n" + ask
         ))
         self.assertFalse(result(head + keep + ask))
-        self.assertFalse(result(
-            head + "- 三處都重複了同一段邏輯。\n- 建議抽出共用函式，2 個任務。\n" + ask
+        for finding in ("三處都重複了同一段邏輯。", "三處都實作了相同格式。"):
+            self.assertFalse(result(
+                head + f"- {finding}\n- 建議抽出共用函式，2 個任務。\n" + ask
+            ))
+        self.assertTrue(result(
+            head + "- 直接修改三處，1 個任務，日後仍須同步。\n- 抽出共用函式，2 個任務。\n" + ask
         ))
         self.assertTrue(result(
             head + "- 三處直接修改，1 個任務，日後仍須同步。\n"
