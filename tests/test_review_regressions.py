@@ -791,6 +791,34 @@ class HandoffRegressions(InterruptionTests):
         self.git("branch", "--set-upstream-to", "origin/feature")
         self.blocked("HANDOFF_UPSTREAM_PROGRESS")
 
+    def test_archived_upstream_is_still_progress_after_a_local_rebase(self) -> None:
+        self.repository()
+        self.legacy()
+        self.approve()
+        self.commit("legacy approval")
+        clone = self.clone()
+        self.git("switch", "main")
+        (self.root / "other.txt").write_text("unrelated\n")
+        self.commit("main moved")
+        self.git("switch", "feature")
+        self.complete()
+        self.cli("archive", NAME, "--expected-snapshot", self.digest(), "--summary", "完成")
+        self.commit("archived")
+        self.git("fetch", "-q", cwd=clone)
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+        self.git("rebase", "-q", "origin/main", cwd=clone)
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+
+    def test_sparse_worktree_still_counts_its_approval_and_progress(self) -> None:
+        linked = self.linked()
+        self.revise("第二項", "新版第二項")
+        self.complete()
+        self.commit("new approval and first task")
+        self.git("sparse-checkout", "set", "--no-cone", "/*", "!/sdd/*/.sdd/")
+        self.assertFalse((self.path / ".sdd/metadata.json").exists())
+        self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
+        self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
+
     def test_two_open_revisions_of_one_approval_need_a_choice(self) -> None:
         linked = self.linked()
         for root in (self.root, linked):

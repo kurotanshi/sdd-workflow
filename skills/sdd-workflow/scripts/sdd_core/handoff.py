@@ -364,8 +364,11 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
             done = _progress(tasks.decode("utf-8"))
             return bool(done - _progress(paths.tasks.read_text("utf-8")))
         if theirs[proposal].oid is None:
-            shared = repository.text("merge-base", "HEAD", "@{upstream}")
-            return repository.entries(shared, [proposal])[proposal].oid is not None
+            # Archiving moves the file, so its absence is progress once it was there.
+            return bool(repository.text(
+                "--literal-pathspecs", "rev-list", "--max-count=1", "--full-history",
+                "HEAD..@{upstream}", "--", str(repository.top / proposal),
+            ))
         return not repository.had_together(
             "HEAD", {path: item.oid for path, item in theirs.items()}
         )
@@ -389,9 +392,8 @@ def progress_elsewhere(
             continue
         directory = Path(item["path"]) / prefix / item["proposal"]
         try:
-            theirs = _progress((directory / "tasks.md").read_text("utf-8"))
-            metadata = directory / ".sdd/metadata.json"
-            value = json.loads(metadata.read_bytes()) if metadata.is_file() else {}
+            theirs = _progress((_checked_out(directory, "tasks.md") or b"").decode("utf-8"))
+            value = json.loads(_checked_out(directory, ".sdd/metadata.json") or b"{}")
         except (OSError, ValueError):
             continue
         same = isinstance(value, dict) and value.get("change_id") == change_id
@@ -465,19 +467,45 @@ def _known_version(
         return repository.had_together("HEAD", {
             f"{repository.relative(paths.directory)}/{name}":
                 repository.text("hash-object", str(directory / name))
+                if (directory / name).is_file() else _index_oid(directory, name)
             for name in names
         })
     except GitEvidenceError:
         return False
 
 
+def _index_oid(directory: Path, name: str) -> str:
+    """The object of a file that a sparse checkout leaves out, never of a deleted one."""
+
+    repository = GitRepository(directory)
+    fields = repository.text(
+        "--literal-pathspecs", "ls-files", "-t", "-s", "--", str(directory.resolve() / name)
+    ).split()
+    if fields[:1] != ["S"]:
+        raise GitEvidenceError(f"{name} is missing from the worktree")
+    return fields[2]
+
+
+def _checked_out(directory: Path, name: str) -> bytes | None:
+    """One proposal file. A sparse checkout holds it only in the Git index."""
+
+    try:
+        return (directory / name).read_bytes()
+    except FileNotFoundError:
+        try:
+            return GitRepository(directory).raw("cat-file", "blob", _index_oid(directory, name))
+        except (GitEvidenceError, ValueError):
+            return None
+
+
 def _approval(directory: Path) -> tuple[ActiveMetadata, bytes | None] | None:
     try:
-        metadata = parse_active_metadata((directory / ".sdd/metadata.json").read_bytes())
-        manifest = directory / ".sdd/approval-manifest.json"
-        # A partial checkout may lack the manifest; its state still counts.
-        raw = manifest.read_bytes() if (
-            metadata.approval_state != UNAPPROVED and manifest.is_file()
+        stored = _checked_out(directory, ".sdd/metadata.json")
+        if stored is None:
+            return None
+        metadata = parse_active_metadata(stored)
+        raw = _checked_out(directory, ".sdd/approval-manifest.json") if (
+            metadata.approval_state != UNAPPROVED
         ) else None
         if raw is not None:
             parse_approval_manifest(raw)
