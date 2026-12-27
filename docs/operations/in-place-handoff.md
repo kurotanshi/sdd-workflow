@@ -1,8 +1,26 @@
 # #17 方案 B 開發交接
 
-**2026-12-27 · 分支 `feature/in-place-completion` · PR [#18](https://github.com/kurotanshi/sdd-workflow/pull/18)**
+**2026-12-27**
 
-M0 與 M1 的程式、測試、Skill 與文件已完成。**合併前還缺兩項證據：真實 GitHub PR 合併後的完成判定，以及 Codex 的隔離評估。** 設計理由見 [Roadmap](../../ROADMAP.md)，行為契約見 [CLI 文件](../cli-contract.md#workflows-and-in-place-delivery)與[相容性文件](../compatibility.md#workflow-compatibility)。
+M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相疊的 PR：
+
+| PR | 範圍 | 基底 |
+| --- | --- | --- |
+| [#18](https://github.com/kurotanshi/sdd-workflow/pull/18) | M0、M1 相容性與可撤回驗收 | `main` |
+| [#19](https://github.com/kurotanshi/sdd-workflow/pull/19) | M2 跨 Agent 接手 | #18 |
+| [#20](https://github.com/kurotanshi/sdd-workflow/pull/20) | M3 決策紀錄與流程精簡 | #19 |
+| M4 | 選用的平行執行 | #20 |
+
+依序合併。前一個 PR 合併後，把下一個 PR 的基底改為 `main`。
+
+## 尚缺的證據
+
+- **P0**：Codex 的隔離評估，以及 Claude Code 與 Codex 的雙向換手。開發環境無法連線 OpenAI。
+- **P0**：真實 GitHub PR 以一般合併、squash 與 rebase 合併後的完成判定。目前只在本機 Git 驗證。
+- **P1**：Antigravity（agy）的四個換手方向。
+- Claude Code 自審偶爾在輸出報告前就結束，見 [M3 報告](../../evals/reports/m3-process-claude.md)。
+
+設計理由見 [Roadmap](../../ROADMAP.md)，行為契約見 [CLI 文件](../cli-contract.md#workflows-and-in-place-delivery)與[相容性文件](../compatibility.md#workflow-compatibility)。
 
 ## 已完成的行為
 
@@ -10,6 +28,8 @@ M0 與 M1 的程式、測試、Skill 與文件已完成。**合併前還缺兩�
 - **新提案**。由 `create` 建於 `sdd/<short-name>/`，帶有不可變的 UUIDv4。建案中斷後重試會沿用同一個 ID。
 - **可撤回驗收**。`accept` 只寫 metadata，提案狀態仍是 `approved`。退回時用 `withdraw-acceptance`，重新驗收須指明取代哪一次。
 - **完成判定**。目標分支須有內容與驗收成果完全相同的 commit，且不夾帶未驗收的檔案。判定不寫入任何檔案。
+- **接手**。`handoff` 從專案檔案與 Git 重建進度，中斷的寫入附上可直接重試的原命令。
+- **平行執行**。預設不啟用。計畫寫在已核准的範圍內，只有協調者能寫入進度。
 - **既有資料**。`legacy` 與 `sdd/changes/` 下的 `in-place-v1` 維持原規則，不自動轉換。
 
 ## 舊版拒寫證據
@@ -49,4 +69,4 @@ python3 tests/full_lifecycle_smoke.py
 git diff --check
 ```
 
-Linux 本機結果為 407 項測試通過，其餘檢查皆通過。macOS 由 CI 驗證。測試需要 `v1.3.0` 與 `v1.4.0` 兩個 tag，缺少時 CI 會失敗，本機則略過。
+Linux 本機的單元測試與其餘檢查皆通過。macOS 由 CI 驗證。測試需要 `v1.3.0` 與 `v1.4.0` 兩個 tag，缺少時 CI 會失敗，本機則略過。

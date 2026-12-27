@@ -78,6 +78,7 @@
       "selectors": [
         "tests.test_complete_task",
         "tests.test_handoff",
+        "tests.test_parallel",
         "tests.test_transition_failures",
         "tests.test_terminal_validation"
       ]

@@ -34,6 +34,8 @@ terminal recovery, or doctor finding.
 | `use_current_evidence` | Discard the older summary and continue from the current result |
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
 | `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
+| `repair_parallel_plan` | Correct the draft's `### 平行執行` lines or task IDs; an approved plan needs revision |
+| `complete_dependencies_first`, `redispatch_task`, `recheck_worker_result`, `discard_worker_result`, `exclude_worker`, `use_coordinator_worktree` | Follow the problem table in the parallel execution reference |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts

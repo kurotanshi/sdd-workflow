@@ -47,7 +47,7 @@ For stateful or external effects, use `## 要改什麼`, tasks, and acceptance t
 7. Make each task one independently verifiable behavior change with a specific check or observable result. Use at most ten tasks.
 8. Add `## 驗收條件` after the tasks, followed by plain-language observable scenarios.
 
-Order cross-file tasks by dependency and prefer vertical slices that leave the system usable after each item. Use a horizontal prerequisite only when it cannot yet form a usable slice. Do not impose a fixed file count or create another planning artifact.
+Order cross-file tasks by dependency and prefer vertical slices that leave the system usable after each item. Use a horizontal prerequisite only when it cannot yet form a usable slice. Do not impose a fixed file count or create another planning artifact. Plan parallel work only when the user asks for it, using [`parallel-execution.md`](./parallel-execution.md).
 
 ## Decisions worth recording
 

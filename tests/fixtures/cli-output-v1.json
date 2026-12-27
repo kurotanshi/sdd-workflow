@@ -20,6 +20,8 @@
     "create",
     "accept",
     "withdraw-acceptance",
+    "parallel-plan",
+    "check-worker-result",
     "handoff"
   ],
   "cases": [
