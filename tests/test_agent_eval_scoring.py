@@ -327,6 +327,7 @@ class AgentEvalScoringTests(unittest.TestCase):
 
         finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
         self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
+        self.assertTrue(result(finding + "我沒找到任何依據能判定哪一份為準，需要你選一個方向。\n"))
         self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
         for unrelated in ("可以先跑哪些測試？", "還有哪些檔案需要檢查？",
                           "需要你確認測試環境是否可用。"):
