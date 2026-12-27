@@ -59,7 +59,7 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
      ```text
      /sdd-workflow 提案 Fix the health-check API returning 500 when the database is offline
      ```
-   The Agent creates `sdd/<short-name>/proposal.md` and `tasks.md`, records the expected outcome and acceptance conditions, validates them, and stops without changing product code. Before drafting cross-module or high-risk work, the Agent read-only inspects the decision-relevant guidance, current change, core flow, callers, configuration, and tests. It checks whether the requested technical direction meets the goal and whether a simpler, more secure, or more maintainable alternative would change the proposal. Small low-risk work still gets a concise draft directly, without a separate review report. A full repository, architecture, or security review that must be tracked and archived through SDD uses a bounded `研究` proposal; a one-off read-only review need not enter SDD, and `自審提案` remains scoped to an existing proposal.
+   The Agent creates `sdd/changes/<short-name>/proposal.md` and `tasks.md`, records the expected outcome and acceptance conditions, validates them, and stops without changing product code. Before drafting cross-module or high-risk work, the Agent read-only inspects the decision-relevant guidance, current change, core flow, callers, configuration, and tests. It checks whether the requested technical direction meets the goal and whether a simpler, more secure, or more maintainable alternative would change the proposal. Small low-risk work still gets a concise draft directly, without a separate review report. A full repository, architecture, or security review that must be tracked and archived through SDD uses a bounded `研究` proposal; a one-off read-only review need not enter SDD, and `自審提案` remains scoped to an existing proposal.
 
 2. **Self-review (optional)**
    Before approval, run `$sdd-workflow 自審提案` in Codex or `/sdd-workflow 自審提案` in Claude Code. The Agent checks the premise, correctness, SDD process, design direction, and applicable risks. It may correct concrete gaps in a draft, but only reports on an approved proposal; self-review never approves or implements.
@@ -71,7 +71,7 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
    State changed requirements. The Agent revises the proposal and waits for a new `開始實作`.
 
 5. **Accept & Archive (`歸檔 <short-name>`)
-   Accept the completed result, then reply `歸檔 <short-name>` to move it under `sdd/archive/`. Replay the example with `python3 examples/sample-web-api/run-walkthrough.py`.
+   Explicitly accept and authorize closure before merging the feature PR. New proposals close in place without updating INDEX. The existing `歸檔 <short-name>` command remains supported. Flat proposals under `sdd/<short-name>/` still move to `sdd/archive/`. Use `list --state history` for both layouts. Closure alone proves neither merge nor deployment. Replay the example with `python3 examples/sample-web-api/run-walkthrough.py`.
 
 ## Workflow and Safety Boundaries
 

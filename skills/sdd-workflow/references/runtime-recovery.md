@@ -51,7 +51,9 @@ confirmation in a file.
 | `COMMITTED_DERIVED_ARTIFACT_STALE` | Archive move committed; do not move it back; run `rebuild-index`, validate, then report |
 | Any other error | Stop according to stable action |
 
-Archive directories are terminal authority; INDEX is derived. Never create,
+Fixed proposals under `sdd/changes/` close with a local status replacement and matching in-place terminal metadata. Never rebuild INDEX to repair them. Retry an interrupted terminal write only with the original operation, summary and source snapshot. Stop on mismatched evidence.
+
+For flat proposals, archive directories are terminal authority; INDEX is derived. Never create,
 move, merge, overwrite, delete, or edit an archive directory or INDEX directly.
 Use `doctor` when evidence is ambiguous or partial. It reports observations,
 not actor or cause, and does not authorize repair unless its action proves the

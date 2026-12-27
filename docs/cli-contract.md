@@ -12,6 +12,7 @@ sdd.py [--root PATH] [--json] --version
 sdd.py [--root PATH] [--json] validate SHORT_NAME
 sdd.py [--root PATH] [--json] validate --all
 sdd.py [--root PATH] [--json] list --state active
+sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
@@ -162,3 +163,7 @@ when no transition was attempted.
 | Unexpected failure | `ERROR_INTERNAL` | `report_internal_error` |
 
 The CLI may add non-contract `suggested_command` text, but consumers branch on `code` and `action`, never on message prose.
+
+## Fixed-path proposals
+
+`list --state history` returns completed and abandoned records from both layouts in data.candidates with short_name, status, summary, path, closed_on and source. Check diagnostics before relying on results. Fixed status adds workflow and path, plus summary and closed_on after closure. Active selection excludes validated terminal records.

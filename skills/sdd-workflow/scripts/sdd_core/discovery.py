@@ -40,6 +40,20 @@ class ProposalPaths:
     proposal: Path
     tasks: Path
 
+    @property
+    def in_place(self) -> bool:
+        return self.directory.parent == self.sdd_root / "changes"
+
+
+def fixed_root(sdd: Path) -> Path | None:
+    """An existing flat proposal named changes retains its old meaning."""
+    parent = sdd / "changes"
+    if parent.is_symlink():
+        raise _symlink_error(parent)
+    if not parent.is_dir() or any((parent / name).exists() for name in ("proposal.md", "tasks.md")):
+        return None
+    return parent
+
 
 class ProposalPathError(RuntimeError):
     def __init__(self, code: str, action: str, message: str) -> None:
@@ -130,6 +144,18 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
         raise _outside_error(sdd)
 
     directory = sdd / short_name
+    parent = fixed_root(sdd)
+    if parent is not None:
+        fixed = parent / short_name
+        if fixed.is_symlink():
+            raise _symlink_error(fixed)
+        if fixed.is_dir():
+            if directory.exists() or directory.is_symlink():
+                raise ProposalPathError(
+                    "AMBIGUOUS_STATE", "inspect_archive_state",
+                    f"Both flat and fixed paths exist for {short_name}",
+                )
+            directory = fixed
     if directory.is_symlink():
         raise _symlink_error(directory)
     if not directory.is_dir():
@@ -167,7 +193,7 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
     )
 
 
-def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
+def list_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
     """Return safe complete candidates in lexical short-name order."""
 
     try:
@@ -189,8 +215,12 @@ def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths,
         )
 
     candidates: list[ProposalPaths] = []
-    for child in sorted(sdd.iterdir(), key=lambda item: item.name):
-        if child.name == "archive" or not SHORT_NAME_PATTERN.fullmatch(child.name):
+    parent = fixed_root(sdd)
+    children = list(sdd.iterdir())
+    if parent is not None:
+        children.extend(parent.iterdir())
+    for child in sorted(children, key=lambda item: item.name):
+        if child == sdd / "archive" or not SHORT_NAME_PATTERN.fullmatch(child.name):
             continue
         if child.is_symlink():
             raise _symlink_error(child)
@@ -206,6 +236,12 @@ def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths,
             continue
         candidates.append(resolve_proposal_paths(root, child.name))
     return tuple(candidates)
+
+
+def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
+    from .terminal_transitions import fixed_record
+
+    return tuple(paths for paths in list_proposal_paths(project_root) if not fixed_record(paths))
 
 
 def _require_project_root(candidate: Path, *, label: str) -> Path:

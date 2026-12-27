@@ -99,3 +99,7 @@ private evidence remains for inspection.
 Implementation availability does not activate a Skill path. Until the managed-mutation pilot passes for approve/revision, complete-task, archive, and abandon together, `SKILL.md` remains on its coherent v0.3 script-read/prose-write path.
 
 After activation, proposals carrying v0.4 metadata must use the managed command group. A pre-v0.4 Skill may read compatible Markdown but must not mutate such proposals. Supported rollback is to pin the prior Skill only for proposals with no v0.4 metadata, or first finish/abandon managed in-flight proposals under the current engine. Deleting metadata is not downgrade, recovery, or proof of a prose-era state.
+
+## Fixed-path proposals
+
+For sdd/changes/SHORT_NAME, stage terminal metadata before replacing proposal status. Status replacement commits closure. There is no move or INDEX write. Only an exact retry matching the reconstructed source snapshot, operation, destination and summary can resume a staged write or report ALREADY_APPLIED.

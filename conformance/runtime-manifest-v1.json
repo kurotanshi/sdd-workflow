@@ -62,6 +62,7 @@
       ],
       "selectors": [
         "tests.test_atomic_write",
+        "tests.test_in_place",
         "tests.test_recovery_protocol",
         "tests.test_transition_failures",
         "tests.test_terminal_validation"

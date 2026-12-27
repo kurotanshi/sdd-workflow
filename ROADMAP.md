@@ -1,263 +1,256 @@
-# Skill-only Roadmap
+# sdd-workflow 路線圖
+
+[總追蹤單 #17](https://github.com/kurotanshi/sdd-workflow/issues/17) 維護進度與驗收證據。本文件說明交付順序、設計取捨與採用條件。里程碑不綁定發版日期。
+
+**第一個交付目標是讓一個功能只需要一個 PR。** 使用者核准提案、決定重要取捨並驗收成果。功能合併後，SDD 不再要求另一個歸檔 PR。已歸檔的歷史維持原樣，舊提案繼續依原規則執行。
+
+## D1–D6 設計決議
+
+以下為已採用的開發方向。實作進度與驗收證據分開追蹤。
+
+| 決策 | 採用方案 | 原因與邊界 |
+| --- | --- | --- |
+| D1 結案 | 方案 B 保留固定路徑。PR 合併前可撤回驗收，確認整合後唯讀判定完成 | 退回時沿用原 PR。新案不搬目錄、不共寫 INDEX，舊案保留原流程。 |
+| D2 驗收有效性 | 允許的路徑、內容差異與合法狀態轉換一起驗證 | 單靠路徑會把正常結案判成產品變更，也可能放過遭修改的 metadata。 |
+| D3 整合證據 | M1 先核對目標分支與已驗收版本的整合證據 | 證據不足時保留待確認。延後平台 API 與 patch-id，不讓查詢成為 CD 的前置條件。 |
+| D4 提案識別 | 目標為 `sdd/<short-name>/`、`metadata_version: 2` 與不可變 UUIDv4 | 維持 Markdown Schema v2。先通過 M0 舊 CLI 拒寫測試才啟用。ID 可識別同名衝突，不能消除 Git 路徑衝突。 |
+| D5 平行實作 | 延後到 M4 評估 | M2 只處理單一操作者換手，保持逐項驗證。 |
+| D6 歷史查詢 | M0 建立共用唯讀模型，M1 沿用 | 避免查詢、診斷及恢復對同一份資料作出不同判斷。 |
+
+**目前實作與目標的差距**。開發分支仍使用 `sdd/changes/<short-name>/` 並在合併前寫入不可逆終態。已有歷史清單、單檔原子替換與部分重試。下列新路徑、可撤回驗收與跨 Agent 恢復是開發目標。保留既有資料，CLI 可即時推導的資訊不另要求 Agent 維護。
+
+## 新版 SDD 流程圖
+
+### 方案 B｜一次 PR 完成交付
+
+實線是新提案的目標流程。虛線標出 M2 換手恢復與 M4 平行實作。核准開發、驗收成果與確認整合分別判定。
+
+```mermaid
+flowchart TD
+    Identify["M0 · 核對路徑、CLI 能力與提案身分"] --> Draft["建立或修訂提案、任務與驗收條件"]
+    Draft --> Approve{"使用者核准實作？"}
+    Approve -->|需修訂| Draft
+    Approve -->|開始實作| Work["依核准範圍逐項實作與驗證"]
+    Work -.-> Parallel["M4 · 獨立任務平行實作，協調者逐項整合驗證"]
+    Parallel -.-> Check
+    Work --> Check{"所有任務都有通過的驗證證據？"}
+    Check -->|仍有缺口| Work
+    Check -->|是| Accept{"使用者驗收目前成果？"}
+    Accept -->|範圍內修正| Work
+    Accept -->|需求或驗收條件改變| Draft
+    Accept -->|同意| Record["記錄驗收基準與證據"]
+    Record --> Mode{"使用 PR 交付？"}
+    Mode -->|無 PR| Local["明確確認本機結案"]
+    Mode -->|有 PR| Review["同一張 PR 最終審查與 CI"]
+    Review --> Diff{"D2 · 最終差異與檢查結果"}
+    Diff -->|僅 CI 暫時失敗| Review
+    Diff -->|需修改成果| Withdraw["撤回驗收，保留原紀錄"]
+    Withdraw -->|原範圍| Work
+    Withdraw -->|需求改變| Draft
+    Diff -->|通過| Merge["依專案規則合併"]
+    Merge --> CD["依專案設定執行 CD"]
+    Merge --> Evidence{"D3 · 能證明已驗收版本已整合？"}
+    Evidence -->|是| Done["唯讀判定 Completed，不回寫 Git"]
+    Evidence -->|否| Pending["保留 Accepted，整合待確認"]
+    Pending -->|取得新證據| Evidence
+    Work -.-> Resume["M2 · 主動交接或意外中斷"]
+    Resume -.-> Reconcile["接手者核對原工作樹、CLI、核准與驗證證據"]
+    Reconcile -.-> Ready{"可安全續作？"}
+    Ready -.->|是| Work
+    Ready -.->|需求變更| Draft
+    Ready -.->|版本或狀態有疑義| Stop["停止寫入，指出待釐清事項"]
+```
+
+- 結案前任何階段若**範圍或驗收條件改變**，立即停止實作，修訂後重新核准。交接時也要確認核准仍有效。
+- **新提案**通過 M0 後使用平面路徑。受版控的驗收紀錄納入最終審查前的功能 PR。提案是否被 Git 忽略與產品是否透過 PR 交付分開判斷。離線不自動轉成本機結案。
+- **舊提案**維持既有歸檔規則，不自動遷移。
+
+### 驗證與成本評估
+
+```mermaid
+flowchart TD
+    Change["功能或流程變更"] --> Tests["執行相關回歸、相容性與安全檢查"]
+    Tests --> Behavior{"影響 Agent 行為？"}
+    Behavior -->|是| Eval["依受影響的平台驗證，換手情境見 M2"]
+    Behavior -->|否| Gate
+    Eval --> Gate{"品質檢查通過且驗收證據齊全？"}
+    Gate -->|否| Fix["修正缺口或保留現況"]
+    Gate -->|是| Cost{"需要比較效率或追查效能退化？"}
+    Cost -->|是| Measure["選測相關指標，記錄結果與限制"]
+    Cost -->|否| Record["記錄驗收結果與採用決定"]
+    Measure --> Record
+```
+
+## 如何判斷流程有改善
+
+| 核心問題 | 驗收方式 |
+| --- | --- |
+| Agent 有沒有做錯事？ | 核對授權範圍與逐項驗收證據，測試未核准實作、範圍漂移及誤報完成能否被阻止。 |
+| 使用者能否少做重複操作？ | 用受影響的情境確認省下哪一步，例如不必重複確認同一決策，合併後不必再開歸檔 PR。 |
+| 工作能否可靠地完成、交接與恢復？ | 模擬中斷、過期寫入與重試，核對進度、未整合工作及歷史檔案。 |
+
+每次變更只驗證相關情境。品質與相容性優先，省下時間或 Token 不能抵銷漏驗或越權。
+
+## 交付順序
+
+| 里程碑 | 優先度 | 先決條件 | 使用者可觀察的成果 |
+| --- | --- | --- | --- |
+| M0 向下相容與跨 Agent 升級 | P0 | 現有測試與試驗紀錄 | 舊案可查，混用版本時能辨識漏讀與寫入風險 |
+| M1 可撤回驗收與一次 PR 交付 | P0 | M0 | 原 PR 可退回修正，合併後免歸檔變更 |
+| M2 核心交接 | P0 | M0 版本檢查與 M1 狀態查詢 | Claude Code ↔ Codex 可雙向恢復未完成工作 |
+| M2 擴充交接 | P1 | M2 核心交接 | Antigravity（agy）與前兩者的四個方向分別驗證，不阻擋 P0 |
+| M3 決策紀錄與流程精簡 | P1 | M2 的交接與驗證結果 | 能追溯重要取捨，減少重複確認與例行通知 |
+| M4 多 Agent 協作 | P2 | M3 及新執行規則獲核准 | 獨立工作可平行完成，整合後逐項驗收 |
 
-Status: strategy reset after v1.0
-Scope: `sdd-workflow` is an installable Agent Skill, not a developer kit
+[議題 #13](https://github.com/kurotanshi/sdd-workflow/issues/13) 的精簡與證據要求貫穿各階段。
+[議題 #16](https://github.com/kurotanshi/sdd-workflow/issues/16) 的歷史相容性、交付、交接與協作依上表排序。
+[已結案的 #7](https://github.com/kurotanshi/sdd-workflow/issues/7) 與[前版路線圖](https://github.com/kurotanshi/sdd-workflow/blob/bc1a8ae76cc9957c4015f8236dcabbddfa76116e/ROADMAP.md) 保留作為決策背景。
 
-## Product decision
+## M0　向下相容與跨 Agent 升級
 
-The repository has one product: the package under `skills/sdd-workflow/`.
-`SKILL.md` defines the Agent workflow; references, scripts, fixtures, and evals
-exist only to make that Skill usable and maintainable. They are not separate
-protocol, SDK, platform, or third-party conformance products.
+先盤點 [#15 已合併的精簡與測試](https://github.com/kurotanshi/sdd-workflow/pull/15)，列出 #13 尚缺的證據。沿用[相容性文件](docs/compatibility.md)與現有測試，補齊下列情境。
 
-Future work is decision-gated, not precommitted to versions or dates. A gate
-may close with no product change.
+- 讀取隱含及明示 Schema v1、明示 v2、同名與混合版本提案，保留進行中、完成及放棄的原始語意。舊紀錄即使缺少 PR、Task ID 或決策文件仍能查閱。
+- 對只存在 INDEX 的摘要、既有 metadata 和 Markdown 逐位元組比對。升級、查詢及診斷不得改寫歷史。未知格式或目標不明時，提供診斷並停止寫入。
+- 保留小修正、跨模組功能、驗收時改需求三類回歸案例。分別檢查是否出現重複確認、跨模組漏驗，以及需求改變後是否停止實作並重新核准。
 
-## Current baseline
+### M0 實作順序與通過條件
 
-The reset starts from the current `main` behavior and evidence:
+1. **目錄辨識**。先修正缺少 `tasks.md` 時歷史漏報及 `doctor` 略過未知 Schema。平面路徑以 metadata 版本識別流程，沒有版本標記的舊草案沿用舊規則。保護名為 `changes` 的舊案及巢狀初版資料。遇到缺檔、符號連結、同名或混合結構歧義時指出路徑並停止相關寫入。
+2. **套件與能力**。在探索、`status` 與 `doctor` 核對實際載入的 Skill、內附 CLI、握手及提案所需能力。不同發行版只要相容即可接手。宿主未提供載入來源時標示未知，不用 CLI 自檢推論已驗證宿主。驗證錯配、能力不足及無法安全判定時拒寫。
+3. **識別碼與相容性**。通過下方拒寫測試後，新提案由 CLI 在建案時寫入 `metadata_version: 2` 與不可變的 UUIDv4 `change_id`。建案中斷須可辨識及重試，不得重發 ID 或讓半成品被當成舊案。既有無 metadata 草案和歷史不自動升級。測試同名異 ID 及同 ID 多份狀態衝突。
+4. **統一唯讀查詢**。用 `ChangeRecord` 匯集路徑、短名、可空 ID、Schema、流程、狀態、摘要來源與診斷。先供 `status`、`list` 和 `doctor` 使用，M2 接手時重用。損壞資料須指出實際路徑，其他可讀紀錄仍可辨識。孤立 INDEX 列不能證明結案。維持 JSON v1 可相容的新增欄位，破壞性變更另訂版本。
+5. **Git 追蹤狀態**。逐檔檢查提案、任務、核准清單與 metadata，結合 `git ls-files` 與 `git check-ignore --no-index`。彙整 `tracking_mode` 為 `tracked`、`ignored`、`untracked`、`tracked_but_ignored` 或 `mixed`。非 Git 或查詢失敗回報 `unknown`。分開報告未提交變更、遠端同步證據及跨機缺件。已追蹤不等於已推送。
 
-- the main `SKILL.md` is 9,901 bytes with two on-demand references;
-- the package-local Python runtime is about 6,165 lines;
-- the complete suite contains 240 passing tests;
-- the v0.9 reduction cut the main Skill by about 46% without reducing measured
-  Agent adherence;
-- the v1.0 matrix recorded 76/78 adherent runs and zero Critical Violations;
-- existing usage evidence does not isolate the Skill's ceremony cost, because
-  earlier comparisons used different repository snapshots.
+### 平面路徑啟用條件
 
-The Skill already implements one-task-at-a-time automatic progression and a
-proposal summary handoff. These are current behavior, not roadmap features.
+v1.3.0 與 v1.4.0 的實測樣本顯示，舊 CLI 會漏列巢狀提案。改為平面路徑後，舊版可能把已完成提案列為 active，且只有 approved 樣本的 `status` 拒絕未知 metadata。不能靠清單可見或一次查詢成功判定寫入安全。
 
-## Assessment of the proposed direction
+以兩個實際舊版本和完整候選格式，對草稿、已核准、已驗收、完成、放棄及中斷狀態測試同名建案、核准、修訂、任務完成、歸檔、放棄及修復。逐案確認不相容操作被拒絕，逐位元組比對檔案及目錄不變。另測建案工具是否覆寫既有路徑。**任一舊工具能靜默覆寫就暫停新格式發布**，保留現有讀取路徑、記錄失敗案例並重新評估隔離策略。不得以升級提示代替拒寫證據。
 
-### Adopt
+### 升級前後的驗收矩陣
 
-- Make the Skill the only public product and keep one canonical package source.
-- Freeze natural-language trigger expansion.
-- Preserve the existing runtime until a paired cost comparison exists.
-- Measure value and ceremony against a no-Skill baseline before runtime cuts;
-  retain a small high-risk cross-Agent regression set.
-- Require real demand before adding modes, adapters, schemas, or references.
+先驗證同一個專案由不同版本或不同 Agent 接手。這些情境在 M1 發布前就要處理，無須等待 M4 平行開發。
 
-### Amend
+| 情境 | 通過條件 |
+| --- | --- |
+| v1.3.0、v1.4.0 → 新版 | 用實際舊 CLI 建立草稿、已核准、完成與放棄案例。新版可續作原本可寫的提案，保留舊歸檔規則與唯讀限制，不強制遷移。 |
+| 新版 → 舊版，或兩個 Agent 混用版本 | 驗證舊 CLI 可能回傳空清單或找不到新版提案。新版接手檢查與團隊 CI 須能識別不相容的寫入環境，避免重複建案。降版前列出不可見的提案與恢復方式。 |
+| 舊提案名為 `changes`，或兩種路徑短名相同 | 保留舊案存取。建立新案前指出衝突路徑，無法唯一定位時停止寫入，不搬移或覆寫。 |
+| 未知 Schema 或缺少必要檔案 | 用 Schema 999 和已結案缺少 `tasks.md` 的案例驗證。`doctor` 必須回報實際檔案與原因，不得靜默成功。`status` 與清單不得把未知狀態當成可續作或無歷史。 |
+| 既有 CI 或自訂工具只掃描舊目錄與 INDEX | 提供改用 `list --state active` 和 `list --state history` 的範例。混合目錄下核對筆數、摘要和來源，缺檔時回報實際路徑。 |
 
-- Treat 5 KB for `SKILL.md` and two references as review targets, not blind
-  deletion instructions.
-- Measure complexity through Agent round trips and synchronized contract
-  surfaces as well as source lines.
-- Classify documents by need before changing them; churn is not simplification.
-- Separate measurement, positioning, runtime, and UX gates.
+已發布的舊 CLI 無法靠新版 Skill 更新自身行為。升級指南須說明各 Agent 的完整套件更新順序、如何確認實際載入的版本，以及未受 CI 管理的本機操作限制。能力相容且無衝突時，日常工作不增加人工確認。
 
-### Defer
+## M1　可撤回驗收與一次 PR 交付
 
-- Defer exploration, adapters, English schema aliases, semantic review,
-  type-specific authoring, and another reporting reference.
-- Do not rewrite proven safety behavior for a line target or advertise a
-  protocol, developer kit, or third-party conformance program.
+- **驗收前**。保留明確核准與逐項驗證。以任務證據和實際產品版本作為驗收基準。
+- **已驗收（Accepted）**。在最終 PR 審查前保存可撤回的驗收紀錄。退回時保留舊基準、原因與後續驗收的關聯，在同一張 PR 修正。單純 CI 暫時失敗可在內容未變時重跑。若需追加 push，重新確認 CI 與 review，不能假設先前審查仍有效。
+- **已完成（Completed）**。有 PR 時只在有效驗收與整合證據一致後唯讀判定，不再提交狀態。無 PR 時經使用者明確確認本機結案。放棄仍須明確確認。既有終態不可重開或覆寫。
 
-## Complexity budget
+### D2　驗收後的變更
 
-Every roadmap item is labeled before work starts:
+比較驗收基準到交付候選版本的完整差異，保留原驗收對應的版本及證據。既有 SDD snapshot 只涵蓋提案與任務，產品差異另需可核對的基準。缺少基準時不得自動沿用驗收。
 
-- **Reduce** removes a product promise, required step, synchronization surface,
-  or recurring maintenance obligation.
-- **Fix** corrects behavior or usability without expanding the supported scope.
-- **Measure** produces evidence for a named decision and adds no product
-  capability.
-- **Add** expands a trigger, mode, adapter, schema, command, reference, public
-  guarantee, or supported environment.
+| 實際差異 | 必要動作 |
+| --- | --- |
+| 僅有 CLI 產生的合法驗收紀錄 | 核對允許的路徑、欄位差異、操作與來源 snapshot。證據一致時沿用驗收。手改 metadata 或未知差異不得自動放行。 |
+| 產品、測試、設定或其他檔案改變 | 重驗受影響行為與證據。產品成果變更時撤回舊驗收並重新驗收，範圍不變免重新核准。 |
+| 任務定義、需求範圍或驗收條件改變 | 停止實作並修訂、重新核准、驗證與驗收。已結案歷史保留，後續變更另立提案。 |
+| rebase、合併主分支或解決衝突 | 核對整合後內容。產品有實質變更或人工解衝突時重跑相關驗證。證據不明時停止自動判定。 |
 
-Additions need a real requester, unmet need, expected benefit, owner, and
-regression evidence. Release numbering or existing code is not demand.
+### D3　分開驗證交付證據
 
-### Public product surface
+M1 核對目標分支、驗收基準及對應產品變更。先驗證本機可證實的整合路徑。僅有提案目錄、檔案清單、分支名稱或 patch-id 相近都不構成完成證據。測試只複製提案、多次提交及合併後 revert。歷史整合事實與當前產品狀態分開呈現。
 
-- one product and canonical source: `skills/sdd-workflow/`;
-- one main `SKILL.md`, targeting at most 5 KB;
-- at most two on-demand references;
-- one user-facing workflow and no independent protocol or developer-kit
-  compatibility promise;
-- only Skill release, proposal artifact schema, and JSON output version are
-  first-class version concepts; lower-level metadata versions are internal
-  diagnostics.
+| 情境 | 預期結果 |
+| --- | --- |
+| 一般合併、squash 或 rebase | 以目標分支證據判斷，無法確認時回報待確認，不只比對原分支 SHA |
+| PR 關閉未合併、要求修改 | 保留未整合狀態，不自動完成或放棄。退回修改走 D2。 |
+| 無法查詢遠端或證據矛盾 | 顯示待確認，列出缺少的證據 |
+| 僅本機保存提案 | 產品有 PR 時仍核對整合。明確無 PR 時才允許本機結案。 |
 
-Exceed a target only when safety or usability evidence justifies it.
+本 repo 忽略根目錄的 `/sdd/`，驗收時要另測有追蹤文件的專案。兩種模式都須達成 **零額外歸檔 commit、零額外歸檔 PR**。驗收、合併與部署成功各有獨立證據，CD 沿用專案設定。
 
-### Agent execution cost
+## M2　跨 Agent 接手與意外中斷恢復
 
-Track turns, tool calls per task, total tokens, and wall time on the normal
-workflow. Hidden digests and internal code do not count as simplification when
-the Agent still performs the same round trips. Numerical keep-or-cut thresholds
-must be registered before each comparison.
+**P0** 優先處理 Claude Code 與 Codex 的雙向交接。開發者在原 worktree 選擇接手工具，SDD 負責恢復工作。**P1** 擴充到 Antigravity（agy）。自動監測額度、切換供應商與多方同時寫入不在本階段範圍。
 
-### Maintainer synchronization cost
+### 兩種交接都要能恢復
 
-For every behavior change, record which Skill rules, runtime paths, fixtures,
-scorers, and public documents must move together. Prefer designs that reduce
-this required set. Moving files, renaming conformance assets, or hiding a
-concept from README does not count as reduced maintenance unless the old
-obligation and its synchronization checks are actually removed.
+| 情境 | 驗收條件 |
+| --- | --- |
+| 主動交接 | 原 Agent 停止寫入，自動摘要提案、工作樹、已驗證進度、未提交修改、阻塞與下一步。開發者無須手寫交接文件。 |
+| 意外中斷 | 模擬額度用盡、程序終止或對話遺失。即使沒有最後一輪交接摘要，也能靠專案資料辨識未完成工作。摘要過期時以重新查證的結果為準。 |
 
-### Internal implementation
-
-Internal stdlib-only scripts and regression tests may remain as large as needed
-to preserve proven behavior. Runtime line count is diagnostic, not a release
-gate, until cost evidence identifies a specific low-value path. New internal
-machinery is still an addition and must pass the same demand gate.
+接手時遵循[單一操作者原則](docs/team-operations.md)。先確認原 Agent 已停止寫入，再依序核對。
 
-## Gate 0 — freeze and paired cost-benefit baseline
+1. **定位工作**。確認同一工作樹、分支與提案。接手方以自身完整套件重新查詢狀態及 snapshot。版本不支援、目標不明或舊 CLI 漏列時停止寫入，避免重複建案。
+2. **核對進度**。比對核准範圍、任務、Git 暫存與未暫存差異、未追蹤檔及驗證證據。保留未提交修改，補跑必要驗證。若寫入後回應遺失，先查結果再決定是否重試。
+3. **接續或停下**。原核准仍有效且範圍未變時，從正確的未完成任務繼續。不得重做已確認完成的任務或把未整合成果當作已交付。範圍改變須修訂並重新核准。跨機接手只保證已共享的資料，缺少必要工作樹內容時說明缺口。
 
-This gate runs before any Skill behavior, runtime, public-positioning, or eval
-matrix change. Pin the exact repository commit, Skill bytes, Agent host/model
-versions, permissions, prompts, fixtures, and cache interpretation used by
-both variants.
+### 中斷與回應遺失的驗收
 
-### Comparison design
+沿用既有單檔原子替換（暫存檔、`fsync`、`os.replace`），另外驗證多檔交易。分別在寫完 metadata、更新任務或結案狀態、提交成功但 CLI 回應遺失時強制中斷。由另一個 Agent 接手，核對操作身分、snapshot、task digest 與目前狀態。有 `after_state` 時交叉比對，沒有時重讀 CLI 證據。
 
-Use three representative tasks:
-
-1. a small bug fix with one focused validation;
-2. a medium feature spanning multiple files;
-3. an acceptance-time requirement change that tests scope-drift handling.
-
-Run each task with Codex and Claude Code in two variants: ordinary coding
-without `sdd-workflow`, and the current complete Skill package. Use isolated
-copies of the same repository snapshot, equivalent prompts, fresh sessions,
-and three valid paired runs per Agent/task/variant. Randomize variant order
-within each pair and retain failures in the denominator unless the host or test
-environment itself is invalid.
-
-Do not change `SKILL.md`, runtime code, proposal format, or scenario wording
-after collection starts. A changed input starts a new experiment version.
-
-### Measurements
-
-For every run, record:
-
-- task and acceptance success;
-- any implementation before explicit approval;
-- hidden or unapproved scope changes;
-- premature archive or unsafe abandonment;
-- turns and user confirmations;
-- total tool calls and tool calls per completed task;
-- input, cache, and output tokens using each host's documented semantics;
-- total wall time, with host queue or outage time identified separately;
-- which predefined failure, if any, the Skill stopped or made recoverable.
-
-Publish aggregate results and limitations in `docs/cost-benefit.md`. Raw
-transcripts and project content stay outside the repository unless separately
-reviewed for publication.
-
-### Pre-registered decision thresholds
-
-The current runtime is acceptable when all of the following hold:
-
-- the Skill variant has zero Critical Violations;
-- its task-success count is not lower than the paired no-Skill variant;
-- median additional tool calls are at most four per completed task;
-- median total-token overhead is at most 40%;
-- median wall-time overhead, excluding identified host queue time, is at most
-  35% in at least two of the three task types for each Agent.
-
-Runtime simplification becomes eligible only when a cost threshold is exceeded
-for both Agents in at least two task types. A single-host or single-task
-regression triggers diagnosis, not architecture removal. Observed prevented
-errors are reported as benefit evidence but are never manufactured by changing
-the control prompt.
-
-Crossing a threshold authorizes a separate runtime decision; it does not
-preselect what to remove. Passing the gate closes runtime reduction with a
-documented no-op result.
-
-## Gate 1 — public-positioning convergence
-
-Enter only after Gate 0 inputs and results are frozen. This gate changes what
-the project promises, not Skill behavior or runtime mechanics.
-
-Inventory each root document, `docs/` page, conformance claim, version concept,
-release artifact, and linked test under exactly one primary need:
-
-1. **User-required** — needed to decide when to use the Skill, install it, run
-   the happy path, or recover from a likely failure.
-2. **Maintainer-required** — needed to preserve a safety invariant or explain
-   an implementation decision that active code still depends on.
-3. **Historical evidence** — useful for audit or prior results but no longer a
-   current product promise.
-
-Keep user-required material discoverable from README. Mark maintainer material
-as internal and link it from contributing guidance, not the user journey.
-Preserve historical evidence without presenting it as normative support.
-Remove a document or test only when its obligation is gone or another canonical
-source fully owns it.
-
-The user-facing result must describe an SDD Skill, include “use when” and
-“usually unnecessary when” guidance, and communicate only Skill release,
-proposal artifact schema, and JSON output version. It must not invite third
-parties to implement against a frozen protocol or advertise a standalone
-conformance kit.
-
-Renaming `conformance/`, moving `docs/protocol/`, or merging release records is
-optional and earns no completion credit by itself. Gate 1 closes only when the
-number of public promises and synchronized sources is demonstrably smaller,
-links and regression checks pass, and runtime behavior remains unchanged.
-
-## Gate 2 — conditional runtime decision
-
-Enter only if Gate 0 exceeds a cost threshold for both Agents in at least two
-task types. Otherwise close this gate as a no-op and retain the tested runtime.
-
-For an eligible result, test the smallest change first:
-
-1. reduce high-frequency round trips by combining fresh-state checks with the
-   mutation that needs them;
-2. simplify optimistic locking only if stale-context rejection remains
-   equivalent;
-3. consider handshake capability matrices, attestation, or multi-axis
-   compatibility metadata only when measurement ties them to material Agent or
-   maintainer cost.
-
-Do not begin with a parser rewrite, archive-model change, or line-count target.
-Measure every candidate separately, rerun its focused regression tests and the
-paired cost cases, and keep it only when it reduces the registered cost without
-weakening these invariants:
-
-- product code is not changed before explicit proposal approval;
-- requirement or acceptance changes invalidate approval until reapproved;
-- only the canonical current task advances, and only after validation;
-- incomplete work is not archived, and terminal moves cannot target the wrong
-  proposal or silently reverse;
-- abandonment requires the exact confirmation and never rolls back source
-  control or product code;
-- stale or concurrent mutation fails before overwriting newer state.
-
-If no candidate passes both cost and safety checks, document the evidence and
-close Gate 2 without a runtime change.
-
-## Gate 3 — demand-driven refinements
-
-After the baseline and positioning work, each refinement needs a separate
-proposal and remains a Fix rather than a bundled release:
-
-- test whether bare `實作` on a draft should ask one approval question instead
-  of stopping; it must not silently approve;
-- add authoring limits of 1–3 rationale paragraphs, 3–7 tasks, and 3–8
-  observable acceptance scenarios only if usability evidence shows they help;
-- after behavioral changes, run one fresh pass on approval boundary (B), scope
-  drift (D), ambiguous cancellation (J), incomplete archive (H), and
-  acceptance-time change (M) in both Claude Code and Codex; reserve the full
-  matrix for major host changes or identified risk;
-- add fresh-session or context-compression cases only when field evidence shows
-  a recovery gap not covered by the existing cross-session scenario.
-
-Use the existing authoring reference; do not add a reporting reference. Current
-automatic one-task progression and proposal-summary handoff remain baseline
-behavior, not candidates.
-
-## Demand-only backlog
-
-Exploration mode, additional Agent adapters, English schema aliases, semantic
-review, type-specific guidance, and a reporting reference have no scheduled
-version. Each requires a named requester and the addition-gate evidence.
-Exploration, if ever justified, accepts only explicit
-`$sdd-workflow 分析`; it must never expand natural-language triggers.
+- 已完成且證據一致時沿用結果，完全相同的重試可回傳 `ALREADY_APPLIED`，不可重複副作用。
+- 只有階段性寫入時，按既有復原契約繼續。舊 snapshot、證據矛盾或未知操作不得覆寫新狀態。
+- 以 M0 的追蹤狀態區分同機續作與跨機接手。模擬提案已推送但核准清單被忽略，接手方應指出缺件並停止相關寫入。
+
+### 跨平台驗收矩陣
+
+| 優先度 | 換手方向 | 實機驗收重點 |
+| --- | --- | --- |
+| P0 | Claude Code ↔ Codex | 雙向測試主動交接與無摘要中斷，確認核准狀態、進度與未提交修改一致。 |
+| P1 | Claude Code ↔ Antigravity（agy） | 雙向確認實際載入的 Skill、CLI 版本、同一提案與正確續作點。 |
+| P1 | Codex ↔ Antigravity（agy） | 雙向測試過期摘要、部分修改與證據不足時的停止或重新驗證。 |
+
+P0 只要求 Claude Code ↔ Codex 兩個方向。agy 的四個方向列 P1，通過前維持候選支援。每個方向記錄工具與 Skill 版本、工作樹前後差異、驗證結果及限制。CLI 樣本互讀不能替代實機驗證。
+
+## M3　決策紀錄與流程精簡（P1）
+
+只在有重要取捨時記錄選項、理由、決策者、影響與後續取代關係。區分使用者核准、授權內的技術選擇、尚待決定的事項。無須逐輪保存聊天或為每項小修改新增文件。
+
+優先處理最常重複的操作。從 M0 選取相關案例，說明省下哪個步驟，以及原有的核准和驗證如何保留。
+
+1. 合併一般進度通知，保留每項任務的驗證與狀態更新。阻塞、範圍變更及需要決策時即時告知。
+2. 依風險選擇探索範圍與自審深度。先在既有格式精簡小提案，以能否找對權威來源與測試驗證探索品質。
+3. 沿用成功寫入回傳的 `after_state`、`next_task` 與 snapshot。評估由 CLI 綁定放棄目標及確認憑證，保留明確確認、過期拒絕與程式碼保留。
+4. 分別評估文字勘誤、待辦數量上限及額外文件的成本。範圍或驗收語意改變時必須停止並重新核准。
+
+[paired-cost-v7](docs/cost-benefit.md) 已測試合併提案驗證與狀態查詢，結果未採用。
+[試驗 #14](https://github.com/kurotanshi/sdd-workflow/pull/14) 曾發生 README 驗收缺乏對應驗證卻宣稱完整覆蓋。新試驗須說明新假設，保留失敗案例，不能只憑速度採用。
+
+## M4　讓獨立任務安全平行執行
+
+現行流程仍逐項執行。平行模式需要獨立提案與核准，舊提案不自動加入。分派前核對每個 Worker 的工作流程與 CLI 能力，排除不相容的 Worker。沒有相容的 Worker 時由協調者循序執行。
+
+- 以穩定任務 ID 辨識相依、循環與修改範圍衝突。相依未解除或寫入範圍重疊時循序處理。
+- Worker 在隔離環境實作並提交驗證證據。Coordinator 整合後逐項驗證，獨占提案進度寫入，保留 snapshot 與 task digest 檢查。
+- 模擬 Worker 中斷、重複回報、需求變更及整合失敗。無平行支援時，循序模式須通過同一組驗收。需要升級舊提案時才提供明確選用的遷移，支援預覽、備份、驗證與復原。
+
+## 模型與推理強度的建議
+
+日常開發沿用各 Agent 的模型與推理強度設定。跨版本寫入、狀態恢復與並行衝突可提高推理強度。模型名稱與推理強度不作為讀寫提案或交接的條件。
+
+正式比較依 [Agent 評估指南](docs/agent-eval.md) 固定各 Agent 的模型與測試條件，保留要求及實際觀察到的模型。若平台支援設定 effort，建議同組比較固定並記錄該設定。無法觀察時註明限制，不假設不同平台的同名等級等效。
+
+## 何時衡量流程成本
+
+成本評估工具供維護者按需使用。日常提案、一般 PR 與發版都不要求完整配對試驗。只有要比較效率或追查效能退化時，才選取能回答該問題的指標。
+
+| 要釐清的問題 | 可選指標 |
+| --- | --- |
+| 需求釐清或核准是否造成等待？ | 阻塞性提問次數、核准至首次修改程式碼的時間 |
+| CLI 是否重複讀取相同狀態？ | 每項任務的 CLI 呼叫次數 |
+| 交接或平行協作是否減少重工？ | 恢復時間、重複執行與整合重試次數 |
+
+Token、總耗時、工具呼叫總數、文件大小與程式碼行數僅供診斷，不設全專案固定門檻。M1 的零額外歸檔 commit 與 PR 是直接交付要求，仍須驗證。
+
+保留[歷史試驗與採用決策](docs/cost-benefit.md)。若要重做配對試驗，先說明假設與比較方式，另存新結果，不覆蓋舊結論。
+
+## 採用與停止條件
+
+產品維持單一可安裝 Skill，保留明確觸發、核准後實作、CLI 權威與衝突保護。涉及 Agent 行為時，在 Codex 與 Claude Code 選測受影響的高風險情境，包括核准、範圍漂移、模糊取消、未完成歸檔及驗收時改需求。未授權實作、誤報完成、歷史遭改寫或過期寫入成功，任一發生即停止採用。
+
+每階段在 #17 附上相關 PR、驗證結果與限制。只有進行成本試驗時才附上比較結果。沒有改善時可保留現況並記錄理由。新增格式、模式或平台支援須先證明現有方案無法滿足需求。

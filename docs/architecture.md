@@ -133,3 +133,7 @@ Terminal staging, the directory-move commit point, retry evidence, and activatio
 - It preserves an existing target's permission bits; a new machine file starts at mode `0600` independent of the process umask.
 - It rejects symlink or non-regular targets and a symlink/non-directory parent, then uses `os.replace()` for the individual-file commit point.
 - Any failure before or during replacement removes the temporary file. A failed replacement leaves the prior target bytes intact. This contract does not claim a cross-file transaction or directory-entry durability after power loss.
+
+## Fixed-path proposals
+
+New sdd/changes/SHORT_NAME directories keep their original path through closure. Existing sdd/SHORT_NAME proposals still move at closure. Terminal authority for the new layout is specified in archive-model.md.

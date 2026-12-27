@@ -17,9 +17,10 @@ from .approval import (
     project_approval_manifest,
 )
 from .archive_index import validate_archive_index
-from .archive_model import load_archive_records
+from .archive_model import ArchiveScan, load_archive_records
 from .archive_recovery import recovery_action_for_archive_diagnostic
-from .discovery import list_active_proposal_paths
+from .discovery import list_proposal_paths
+from .terminal_transitions import fixed_record, TransitionError
 from .managed_state import ManagedStateError, compare_attested_state
 from .parser_v1 import parse_with_schema
 from .parser_v1 import SUPPORTED_SCHEMA_VERSIONS, select_schema_from_document
@@ -57,7 +58,10 @@ class DoctorFinding:
 def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
     findings: list[DoctorFinding] = []
     archive_root = project_root / "sdd/archive"
-    archive_scan = load_archive_records(archive_root)
+    active = list_proposal_paths(project_root)
+    fixed_only = (any(p.in_place for p in active)
+                  and not archive_root.exists() and not archive_root.is_symlink())
+    archive_scan = ArchiveScan((), ()) if fixed_only else load_archive_records(archive_root)
     for diagnostic in archive_scan.diagnostics:
         findings.append(
             DoctorFinding(
@@ -67,7 +71,7 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
                 diagnostic.message,
             )
         )
-    if not archive_scan.diagnostics:
+    if not fixed_only and not archive_scan.diagnostics:
         for difference in validate_archive_index(archive_root, archive_scan.records):
             findings.append(
                 DoctorFinding(
@@ -79,10 +83,15 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
                 )
             )
 
-    active = list_active_proposal_paths(project_root)
     archived_names = {record.short_name for record in archive_scan.records}
     for paths in active:
-        relative = f"sdd/{paths.directory.name}"
+        relative = paths.directory.relative_to(paths.project_root).as_posix()
+        try:
+            if fixed_record(paths):
+                continue
+        except (TransitionError, ActiveMetadataError, ApprovalManifestError, ManagedStateError) as error:
+            findings.append(DoctorFinding(error.code, error.action, relative, str(error)))
+            continue
         findings.extend(_recovery_state_findings(paths.directory, relative))
         if paths.directory.name in archived_names:
             findings.append(
@@ -328,7 +337,7 @@ def collect_environment_evidence(
     observed_schemas: set[int] = set()
     schema_observation = "known"
     try:
-        for paths in list_active_proposal_paths(project_root):
+        for paths in list_proposal_paths(project_root):
             selection = select_schema_from_document(
                 paths.proposal.read_text(encoding="utf-8"),
                 path=f"sdd/{paths.directory.name}/proposal.md",

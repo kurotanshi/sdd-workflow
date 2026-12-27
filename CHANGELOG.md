@@ -2,6 +2,10 @@
 
 本專案的所有重要變更都記錄在此檔。格式參考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
+## Unreleased
+
+- 新提案在 `sdd/changes/<short-name>/` 原地完成或放棄。新增 `list --state history`。舊目錄的歸檔方式與 Markdown Schema 維持不變。舊 CLI 無法探索新路徑，請整包更新。
+
 ## v1.4.0 — 2026-09-03
 
 ### Added

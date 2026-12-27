@@ -126,3 +126,7 @@ The minimal INDEX row is deterministically rendered from `archive_date`, `short_
   atomic replacements before rebuilding derived INDEX. It never moves the
   record, writes a managed `terminal` object, reopens lifecycle, or executes
   the historical proposal's project tests.
+
+## Fixed-path proposals
+
+Only flat proposals use the archive authority and INDEX described above. Under sdd/changes/SHORT_NAME, local terminal status and matching metadata (terminal.workflow = in-place-v1) together establish closure. History reads both layouts. Closed names remain occupied.

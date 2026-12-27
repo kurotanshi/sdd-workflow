@@ -27,7 +27,7 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - `自審提案 [short-name]`: review an existing proposal; never approve or implement. Match this explicit command before its `提案` substring.
 - `開始實作`: approve a draft, verify `approved`, then implement tasks.
 - `實作`: continue an approved proposal only.
-- `歸檔`: archive only after user acceptance and reliable full completion.
+- `歸檔`: archive only after user acceptance and reliable full completion. For fixed proposals, an explicit reply accepting and authorizing closure to the pending SDD acceptance request also selects this phase. Never infer acceptance from task completion or merge.
 - `放棄 [short-name]` or `取消提案`: run abandonment preflight and stop.
 - `確認放棄 <short-name>`: abandon only after matching successful preflight evidence in this conversation.
 
@@ -93,7 +93,7 @@ Stop implementation and run `status`. If approved, call `begin-revision` with it
 3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, a specification gap, or a changed outcome stop for a decision or revision.
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
-6. Report `第 N 條完成` and validation, then use `next_task` and the returned snapshot for the next item. At full completion report `全部完成` and request acceptance; do not archive yet.
+6. Report `第 N 條完成` and validation, then use `next_task` and the returned snapshot for the next item. At full completion report `全部完成` and request acceptance; do not archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
 
 ## Abandonment
 
@@ -102,6 +102,8 @@ Read the recovery reference, run `abandon-preflight`, and report canonical progr
 Confirmation is valid only when both 64-character hashes from that successful preflight appear in this conversation. Rerun preflight and machine-compare each transcript hash with its fresh counterpart. Missing or changed evidence requires new confirmation; matching evidence permits `abandon` with the fresh snapshot.
 
 ## Archive and terminal results
+
+For `sdd/changes/<short-name>/`, archive and abandon close in place. Include tracked evidence in the same feature PR when authorized. Never claim Git integration or deployment from closure. Flat proposals retain the archive move.
 
 Run `status`; require at least one task, reliable counts, and all tasks complete. Call `archive` with its snapshot and a concise summary. `APPLIED` and `ALREADY_APPLIED` succeed. `COMMITTED_DERIVED_ARTIFACT_STALE` means the terminal move committed; never move it back, and recover INDEX through the recovery reference. Other errors follow their binding action. Never manipulate archive directories or INDEX directly.
 

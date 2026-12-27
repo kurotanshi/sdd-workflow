@@ -18,7 +18,7 @@ from .approval import (
     parse_approval_manifest,
     project_approval_manifest,
 )
-from .discovery import ProposalPaths
+from .discovery import ProposalPaths, fixed_root
 from .managed_state import compare_attested_state
 from .model import CanonicalProposal
 from .snapshot import SnapshotManifest
@@ -46,11 +46,16 @@ class TerminalValidation:
     index_summary: str
     before_snapshot: SnapshotManifest
     metadata: ActiveMetadata | None
+    in_place: bool = False
 
     def predicted_changes(self) -> tuple[dict[str, str], ...]:
-        return (
+        changes = (
             {"kind": "write_terminal_metadata", "path": ".sdd/metadata.json"},
             {"kind": "replace_status", "value": self.terminal_status},
+        )
+        if self.in_place:
+            return changes
+        return changes + (
             {"kind": "move_directory", "destination": self.destination.as_posix()},
             {"kind": "rebuild_index", "path": "sdd/archive/INDEX.md"},
         )
@@ -107,7 +112,10 @@ def validate_archive(
     metadata = _validate_attested_approval(paths, model)
     archive_date = (date.today() if local_date is None else local_date).isoformat()
     destination = paths.sdd_root / "archive" / f"{archive_date}-{model.short_name}"
-    _validate_destination(paths.sdd_root / "archive", destination)
+    if paths.in_place:
+        destination = paths.directory
+    else:
+        _validate_destination(paths.sdd_root / "archive", destination)
     return TerminalValidation(
         command="archive",
         source_status="approved",
@@ -118,6 +126,7 @@ def validate_archive(
         index_summary=fold_summary_for_index(summary),
         before_snapshot=current_snapshot,
         metadata=metadata,
+        in_place=paths.in_place,
     )
 
 
@@ -158,7 +167,10 @@ def validate_abandon(
     destination = (
         paths.sdd_root / "archive" / f"{archive_date}-{model.short_name}-abandoned"
     )
-    _validate_destination(paths.sdd_root / "archive", destination)
+    if paths.in_place:
+        destination = paths.directory
+    else:
+        _validate_destination(paths.sdd_root / "archive", destination)
     return TerminalValidation(
         command="abandon",
         source_status=model.status,
@@ -169,6 +181,7 @@ def validate_abandon(
         index_summary=fold_summary_for_index(summary),
         before_snapshot=current_snapshot,
         metadata=metadata,
+        in_place=paths.in_place,
     )
 
 
@@ -198,6 +211,8 @@ def commit_terminal_transition(
         "source_snapshot": validation.before_snapshot.to_dict(),
         "operation": {"kind": validation.command, "operation_id": operation_id},
     }
+    if validation.in_place:
+        terminal["workflow"] = "in-place-v1"
     after_model = replace(model, status=validation.terminal_status)
     if validation.metadata is None:
         metadata_value = {
@@ -230,7 +245,7 @@ def commit_terminal_transition(
             f"Archive root is not a safe directory: {archive_root}",
         )
     archive_root.mkdir(mode=0o755, exist_ok=True)
-    if validation.destination.exists() or validation.destination.is_symlink():
+    if not validation.in_place and (validation.destination.exists() or validation.destination.is_symlink()):
         raise TransitionError(
             "ERROR_ARCHIVE_DESTINATION_COLLISION",
             "inspect_archive_state",
@@ -244,20 +259,26 @@ def commit_terminal_transition(
             "Terminal metadata directory is unsafe",
         )
     machine.mkdir(mode=0o700, exist_ok=True)
+    _require_snapshot(build_snapshot(paths.proposal.read_bytes(), paths.tasks.read_bytes()),
+                      validation.before_snapshot.snapshot_digest)
     atomic_replace_bytes(machine / "metadata.json", metadata_bytes)
     atomic_replace_bytes(
         paths.proposal,
         replace_status(paths.proposal.read_bytes(), model.status or "", validation.terminal_status),
     )
-    return _move_and_rebuild(paths.directory, validation, operation_id)
+    return _finish_terminal(paths.directory, validation, operation_id)
 
 
-def _move_and_rebuild(
+def _finish_terminal(
     source_directory: Path,
     validation: TerminalValidation,
     operation_id: str,
 ) -> TerminalCommitResult:
     archive_root = validation.destination.parent
+    if validation.in_place:
+        snapshot = build_snapshot((source_directory / "proposal.md").read_bytes(),
+                                  (source_directory / "tasks.md").read_bytes())
+        return TerminalCommitResult(validation, operation_id, snapshot, source_directory, False)
     os.rename(source_directory, validation.destination)
     archived_proposal = validation.destination / "proposal.md"
     archived_tasks = validation.destination / "tasks.md"
@@ -297,6 +318,8 @@ def resume_staged_terminal_transition(
     expected_snapshot: str,
     summary: str,
 ) -> TerminalCommitResult | None:
+    if paths.in_place:
+        return _resume_fixed(paths, model, current_snapshot, command, expected_snapshot, summary)
     metadata_path = paths.directory / ".sdd/metadata.json"
     if metadata_path.is_symlink() or not metadata_path.is_file():
         return None
@@ -307,6 +330,9 @@ def resume_staged_terminal_transition(
     terminal = value.get("terminal") if isinstance(value, dict) else None
     if not isinstance(terminal, dict):
         return None
+    if "workflow" in terminal:
+        raise TransitionError("AMBIGUOUS_STATE", "inspect_machine_metadata",
+                              "Fixed terminal evidence cannot be moved as a flat proposal")
     operation = terminal.get("operation")
     source_snapshot = terminal.get("source_snapshot")
     expected_terminal = "completed" if command == "archive" else "abandoned"
@@ -390,7 +416,7 @@ def resume_staged_terminal_transition(
             "inspect_machine_metadata",
             "Current status is incompatible with staged terminal evidence",
         )
-    return _move_and_rebuild(paths.directory, validation, operation_id)
+    return _finish_terminal(paths.directory, validation, operation_id)
 
 
 def find_committed_terminal_retry(
@@ -401,6 +427,9 @@ def find_committed_terminal_retry(
     summary: str,
 ) -> TerminalCommitResult | None:
     sdd_root = project_root / "sdd"
+    parent = fixed_root(sdd_root)
+    if parent is not None and (parent / short_name).exists():
+        return None
     source = sdd_root / short_name
     if source.exists() or source.is_symlink():
         return None
@@ -668,3 +697,86 @@ def _validate_destination(archive_root: Path, destination: Path) -> None:
             "inspect_archive_state",
             f"Archive destination already exists: {destination}",
         )
+
+
+def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> TerminalValidation | None:
+    """Verify a fixed terminal from its source bytes, including interrupted writes."""
+    if not paths.in_place:
+        return None
+    from .parser_v1 import parse_with_schema
+    from .scanner import scan_tasks
+
+    machine = paths.directory / ".sdd"
+    metadata = machine / "metadata.json"
+    invalid = TransitionError("AMBIGUOUS_STATE", "inspect_machine_metadata",
+                              f"Invalid or incomplete fixed terminal evidence: {paths.directory}")
+    if (machine.is_symlink() or metadata.is_symlink() or (machine.exists() and not machine.is_dir())
+            or (metadata.exists() and not metadata.is_file())):
+        raise invalid
+    proposal = paths.proposal.read_bytes()
+    tasks = paths.tasks.read_bytes()
+    model = parse_with_schema(short_name=paths.directory.name, proposal_text=proposal.decode(),
+                              task_scan=scan_tasks(tasks.decode())).model
+    try:
+        value = json.loads(metadata.read_bytes()) if metadata.exists() else {}
+        if not isinstance(value, dict):
+            raise invalid
+        if "terminal" not in value:
+            if model and model.status in {"completed", "abandoned"}:
+                raise invalid
+            return None
+        terminal = value["terminal"]
+        if (model is None or not isinstance(terminal, dict)
+                or terminal["workflow"] != "in-place-v1"
+                or terminal["terminal_metadata_version"] != 1 or value["metadata_version"] != 1
+                or terminal["short_name"] != model.short_name
+                or terminal["destination_directory"] != paths.directory.name):
+            raise invalid
+        datetime.strptime(terminal["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+        command = terminal["operation"]["kind"]
+        status = {"archive": "completed", "abandon": "abandoned"}[command]
+        source = terminal["source_status"]
+        if (source not in ("approved", "draft") or terminal["terminal_status"] != status
+                or (command == "archive" and source != "approved")):
+            raise invalid
+        if model.status == status:
+            proposal = replace_status(proposal, status, source)
+        elif model.status != source or not allow_staged:
+            raise invalid
+        snapshot = build_snapshot(proposal, tasks)
+        if snapshot.to_dict() != terminal["source_snapshot"]:
+            raise invalid
+        summary = terminal["summary"]
+        if not isinstance(summary, str) or not summary.strip():
+            raise invalid
+        validation = TerminalValidation(
+            command, source, status, date.fromisoformat(terminal["archive_date"]).isoformat(),
+            paths.directory, summary, fold_summary_for_index(summary), snapshot, None, True,
+        )
+        if (terminal["operation"] != value["last_operation"]
+                or terminal["operation"]["operation_id"] != _terminal_operation_id(validation)):
+            raise invalid
+        if source == "approved":
+            _validate_attested_approval(paths, replace(model, status=status))
+        return validation
+    except (TypeError, ValueError, KeyError) as error:
+        raise invalid from error
+
+
+def _resume_fixed(paths: ProposalPaths, model: CanonicalProposal, current: SnapshotManifest,
+                  command: str, expected: str, summary: str) -> TerminalCommitResult | None:
+    validation = fixed_record(paths, allow_staged=True)
+    if validation is None:
+        return None
+    _require_snapshot(validation.before_snapshot, expected)
+    if validation.command != command or validation.summary != summary:
+        raise TransitionError("AMBIGUOUS_STATE", "inspect_machine_metadata",
+                              "Retry must match the original terminal operation")
+    operation_id = _terminal_operation_id(validation)
+    if model.status == validation.terminal_status:
+        return TerminalCommitResult(validation, operation_id, current, paths.directory, False,
+                                    applied=False, outcome="ALREADY_APPLIED")
+    _require_snapshot(current, expected)
+    atomic_replace_bytes(paths.proposal, replace_status(
+        paths.proposal.read_bytes(), validation.source_status, validation.terminal_status))
+    return _finish_terminal(paths.directory, validation, operation_id)

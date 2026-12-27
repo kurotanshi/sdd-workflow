@@ -104,3 +104,7 @@ Include the Skill release, proposal schema when known, JSON output version,
 Agent host, OS, Python version, installed path, command, stable error
 code/action, and reviewed diagnostic output. Do not attach proprietary
 proposal content, machine metadata, or full transcripts by default.
+
+## Fixed-path proposals
+
+The nested path selects workflow in-place-v1 even before approval. Markdown v2 and JSON output v1 remain unchanged. Earlier CLIs do not discover the nested layout. Upgrade the entire package before operating on it. Do not reuse a name across flat and nested active directories. Existing legacy mutation restrictions remain in effect.

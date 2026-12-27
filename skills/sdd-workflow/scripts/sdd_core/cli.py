@@ -15,7 +15,7 @@ from .discovery import (
     ProposalPathError,
     ProposalPaths,
     discover_project_root,
-    list_active_proposal_paths,
+    list_active_proposal_paths, list_proposal_paths,
     resolve_proposal_paths,
 )
 from .model import ParseOutcome
@@ -38,7 +38,7 @@ from .approval import (
 from .transitions import TransitionError, approve_proposal, begin_revision, complete_task
 from .managed_state import ManagedStateError, compare_attested_state
 from .task_identity import task_digest
-from .archive_model import load_archive_records
+from .archive_model import ArchiveScan, load_archive_records
 from .archive_index import rebuild_archive_index, validate_archive_index
 from .archive_recovery import (
     RepairPreflight,
@@ -62,7 +62,7 @@ from .terminal_transitions import (
     find_committed_terminal_retry,
     resume_staged_terminal_transition,
     validate_abandon,
-    validate_archive,
+    validate_archive, fixed_record,
 )
 from .version import ENGINE_VERSION
 from .runtime_identity import CLI_OUTPUT_VERSION, runtime_handshake
@@ -187,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate_target.add_argument("--all", action="store_true", dest="validate_all")
 
     list_parser = commands.add_parser("list")
-    list_parser.add_argument("--state", choices=("active",), required=True)
+    list_parser.add_argument("--state", choices=("active", "history"), required=True)
 
     status = commands.add_parser("status")
     status.add_argument("short_name")
@@ -373,6 +373,11 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         )
 
     root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    if namespace.command in {"approve", "begin-revision", "complete-task", "repair-proposal-format"}:
+        target = resolve_proposal_paths(root.path, namespace.short_name)
+        if fixed_record(target):
+            raise TransitionError("ERROR_INVALID_SOURCE_STATE", "inspect_machine_metadata",
+                                  "A closed fixed proposal cannot be modified")
     if namespace.command == "status":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         parsed = _parse_paths(paths)
@@ -418,6 +423,28 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             data={"results": results},
             warnings=tuple(sorted(warnings, key=lambda item: item.sort_key)),
             errors=tuple(sorted(errors, key=lambda item: item.sort_key)),
+            exit_code=1 if errors else 0,
+        )
+    if namespace.command == "list" and namespace.state == "history":
+        archive = root.path / "sdd/archive"
+        scan = (load_archive_records(archive) if archive.exists() or archive.is_symlink()
+                else ArchiveScan((), ()))
+        rows = [dict(short_name=r.short_name, status=r.terminal_status, summary=r.summary,
+                     path=f"sdd/archive/{r.directory_name}", closed_on=r.archive_date,
+                     source=r.source) for r in scan.records]
+        for paths in list_proposal_paths(root.path):
+            record = fixed_record(paths)
+            if record:
+                rows.append(dict(short_name=paths.directory.name, status=record.terminal_status,
+                                 summary=record.summary, closed_on=record.archive_date,
+                                 path=paths.directory.relative_to(root.path).as_posix(),
+                                 source="in-place-v1"))
+        rows.sort(key=lambda row: (row["closed_on"], row["path"]), reverse=True)
+        errors = tuple(CliIssue(d.code, "inspect_archive_state", d.message, "error", path=d.path)
+                       for d in scan.diagnostics)
+        return CommandResult(
+            command="list", data={"state": "history", "candidates": rows},
+            errors=tuple(sorted(errors, key=lambda issue: issue.sort_key)),
             exit_code=1 if errors else 0,
         )
     if namespace.command == "list":
@@ -877,6 +904,8 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             return _terminal_commit_result("archive", namespace.short_name, retry)
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         parsed = _parse_paths(paths)
+        if paths.in_place and namespace.dry_run:
+            fixed_record(paths)
         staged = resume_staged_terminal_transition(
             paths,
             parsed.outcome.model,
@@ -928,6 +957,8 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             return _terminal_commit_result("abandon", namespace.short_name, retry)
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         parsed = _parse_paths(paths)
+        if paths.in_place and namespace.dry_run:
+            fixed_record(paths)
         staged = resume_staged_terminal_transition(
             paths,
             parsed.outcome.model,
@@ -984,7 +1015,7 @@ def _parse_paths(paths: ProposalPaths) -> ParsedProposal:
     proposal_bytes = paths.proposal.read_bytes()
     proposal_text = proposal_bytes.decode("utf-8", errors="strict")
     short_name = paths.directory.name
-    prefix = f"sdd/{short_name}"
+    prefix = paths.directory.relative_to(paths.project_root).as_posix()
     selection = select_schema_from_document(
         proposal_text,
         path=f"{prefix}/proposal.md",
@@ -1115,6 +1146,11 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
         snapshot=parsed.snapshot,
     )
     model = parsed.outcome.model
+    if paths.in_place:
+        record = fixed_record(paths)
+        base.data.update(workflow="in-place-v1", path=paths.directory.relative_to(paths.project_root).as_posix())
+        if record:
+            base.data.update(summary=record.summary, closed_on=record.archive_date)
     if not base.ok or model is None or model.status != "approved":
         return base
 
@@ -1411,7 +1447,10 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             stdout.write(f"{item['short_name']}: {'valid' if item['valid'] else 'invalid'}\n")
     elif result.command == "list" and result.data:
         for item in result.data["candidates"]:
-            stdout.write(f"{item['short_name']}\n")
+            if result.data["state"] == "history":
+                stdout.write(f"{item['closed_on']} {item['status']} {item['path']} {item['summary']}\n")
+            else:
+                stdout.write(f"{item['short_name']}\n")
     elif result.command == "abandon-preflight" and result.data:
         reliability = "reliable" if result.data.get("task_counts_reliable") else "unreliable"
         stdout.write(f"{result.data['short_name']}: abandonment preflight\n")
@@ -1651,6 +1690,8 @@ def _human_authoritative_path(
 ) -> str:
     if data.get("destination"):
         return str(data["destination"])
+    if data.get("path"):
+        return str(data["path"])
     if data.get("short_name"):
         return f"sdd/{data['short_name']}"
     for issue in (*result.errors, *result.warnings):
