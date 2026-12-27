@@ -43,7 +43,7 @@ change, withdraw the acceptance, fix it in the same pull request, and accept the
 new result. If proposal files are ignored by Git, only the original machine has
 the acceptance record.
 
-Older proposals still move when they close. Archive directories contain completed or abandoned proposal records.
+Only `legacy` proposals move when they close; `sdd/changes/` proposals close in place. Archive directories contain completed or abandoned proposal records.
 `INDEX.md` is derived. If it is stale, preserve the archive directories and
 let the bundled diagnostics validate and rebuild the index. Never append or merge index rows manually.
 

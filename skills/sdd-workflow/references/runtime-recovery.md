@@ -129,9 +129,9 @@ A pending integration is not an error. Explain each `delivery.reasons` value:
 | Reason | Meaning |
 | --- | --- |
 | `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
-| `unaccepted_changes_in_integration` | A commit that brought the product or its record to the target also brought files outside the acceptance, and they are still there |
+| `unaccepted_changes_in_integration` | A commit that brought the product or its record to the target also changed files outside the acceptance, and those changes are still unresolved |
 | `product_and_record_not_integrated_together` | The product and its acceptance record were each found, but never in one target version, for example after a revert |
-| `approval_evidence_missing_on_target` | The target has the acceptance but not every proposal file that proves it, such as `.sdd/approval-manifest.json`; name the missing files and let the user decide how to add them |
+| `approval_evidence_missing_on_target` | The target has the acceptance but not every proposal file that proves it, such as `.sdd/approval-manifest.json`; name the files in `missing_on_target` and let the user decide how to add them |
 | `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
 | `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
 | `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |

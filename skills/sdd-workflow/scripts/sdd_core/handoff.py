@@ -417,34 +417,47 @@ def approval_elsewhere(
         other = _approval(directory)
         if other is None or other[0].change_id != change_id or other[1] is None:
             continue
-        differences: list[dict[str, Any]] = []
-        if own is not None and own[1] == other[1]:
-            # The same text is approved in both; only a revision opened there is news.
-            if not (own[0].approval_state, other[0].approval_state) == ("active", "invalidated"):
-                continue
-        else:
-            # An open revision is known only with its text: opening one twice from
-            # the same approval writes the same metadata.
-            names = (
-                (".sdd/metadata.json", "proposal.md", "tasks.md")
-                if other[0].approval_state == "invalidated" else (".sdd/approval-manifest.json",)
+        revising = other[0].approval_state == "invalidated"
+        same = own is not None and own[1] == other[1]
+        if same and not revising:
+            continue
+        # The approval an open revision left is older, so only its current text
+        # tells whether that revision is known here.
+        names = (
+            (".sdd/metadata.json", "proposal.md", "tasks.md") if revising
+            else (".sdd/approval-manifest.json",)
+        )
+        if all(
+            (directory / name).is_file() and (paths.directory / name).is_file()
+            and (directory / name).read_bytes() == (paths.directory / name).read_bytes()
+            for name in names
+        ) or _known_version(repository, paths, directory, names):
+            continue
+        differences = [] if same or own is None or own[1] is None else [
+            difference.to_dict() for difference in compare_approval_manifests(
+                parse_approval_manifest(own[1]), parse_approval_manifest(other[1])
             )
-            known = [f"{repository.relative(paths.directory)}/{name}" for name in names]
-            blobs = {repository.text("hash-object", str(directory / name)) for name in names}
-            head = repository.run("rev-parse", "--verify", "--quiet", "HEAD")
-            if head.returncode == 0 and blobs <= repository.history_blobs("HEAD", known):
-                continue
-            if own is not None and own[1] is not None:
-                differences = [
-                    difference.to_dict() for difference in compare_approval_manifests(
-                        parse_approval_manifest(own[1]), parse_approval_manifest(other[1])
-                    )
-                ]
+        ]
         found.append({
             "path": item["path"], "branch": item["branch"],
             "approval_state": other[0].approval_state, "differences": differences,
         })
     return found
+
+
+def _known_version(
+    repository: GitRepository, paths: ProposalPaths, directory: Path, names: tuple[str, ...]
+) -> bool:
+    """Whether this branch's own history already holds that worktree's version."""
+
+    try:
+        return repository.had_together("HEAD", {
+            f"{repository.relative(paths.directory)}/{name}":
+                repository.text("hash-object", str(directory / name))
+            for name in names
+        })
+    except GitEvidenceError:
+        return False
 
 
 def _approval(directory: Path) -> tuple[ActiveMetadata, bytes | None] | None:
