@@ -6,7 +6,7 @@
 ## Versions
 - Engine: `1.4.0`
 - Skill: the commit that adds this record
-- Environment: Claude Code 2.1.358 (`sonnet`), Linux. Codex was not available.
+- Environment: Claude Code 2.1.358 (`sonnet`), Linux. No usable Codex login was available.
 
 ## Question and gate
 Can independent tasks run in parallel while approval, per-task verification,

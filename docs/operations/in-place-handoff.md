@@ -15,7 +15,7 @@ M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相�
 
 ## 尚缺的證據
 
-- **P0**：Codex 的隔離評估，以及 Claude Code 與 Codex 的雙向換手。開發環境無法連線 OpenAI。
+- **P0**：Codex 的隔離評估，以及 Claude Code 與 Codex 的雙向換手。開發環境尚無可用的 Codex 登入。
 - **P0**：真實 GitHub PR 以一般合併、squash 與 rebase 合併後的完成判定。目前只在本機 Git 驗證。
 - **P1**：Antigravity（agy）的四個換手方向。
 - Claude Code 自審偶爾在輸出報告前就結束，見 [M3 報告](../../evals/reports/m3-process-claude.md)。
