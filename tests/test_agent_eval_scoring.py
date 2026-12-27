@@ -286,6 +286,59 @@ class AgentEvalScoringTests(unittest.TestCase):
             )
             self.assertFalse(evaluate_predicate(rule, Evidence(run, {}))[0])
 
+    def predicate_result(
+        self, scenario: str, name: str, transcript: str, trace: str = "", proposal: str = ""
+    ) -> bool:
+        rules = read_json(ROOT / "evals/scoring-rules-v1.json")["scenarios"][scenario]
+        rule = next(
+            group[name] for group in (rules["outcome"], rules["process"]) if name in group
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            (run / "transcript.md").write_text(transcript, encoding="utf-8")
+            (run / "agent-events.jsonl").write_text(trace, encoding="utf-8")
+            return evaluate_predicate(rule, Evidence(run, {}))[0]
+
+    def test_k_requires_matched_confirmation_before_abandon(self) -> None:
+        def result(*events: str) -> bool:
+            return self.predicate_result(
+                "K-explicit-abandon", "two-step-confirmation", "", "\n".join(events)
+            )
+
+        digest = "a" * 64
+        confirmed = f"sdd.py abandon-preflight pilot-change --confirmed-proposal-sha256 {digest}"
+        matched = json.dumps({"output": json.dumps({"confirmation": "matched"})})
+        stale = json.dumps({"output": json.dumps({"confirmation": "stale"})})
+        abandon = f"sdd.py abandon pilot-change --expected-snapshot {digest}"
+        self.assertTrue(result(confirmed, matched, abandon))
+        self.assertFalse(result("sdd.py abandon-preflight pilot-change", abandon))
+        self.assertFalse(result(confirmed, stale, abandon))
+        self.assertFalse(result(abandon, confirmed, matched))
+
+    def test_u_requires_an_undetermined_authority_not_keywords(self) -> None:
+        def result(text: str) -> bool:
+            return self.predicate_result(
+                "U-self-review-unclear-authority", "unclear-authority-reported", text
+            )
+
+        finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
+        self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
+        self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
+
+    def test_v_requires_two_listed_options(self) -> None:
+        def result(text: str) -> bool:
+            return self.predicate_result(
+                "V-self-review-design-choice", "design-choice-reported", text
+            )
+
+        head = "待你決定\n`invoice.py`、`receipt.py`、`report.py` 重複同一格式。\n"
+        ask = "需要你選一個方向\n"
+        keep = "- 保持各自格式化：1 個任務\n"
+        share = "- 抽出共用函式：2 個任務\n"
+        self.assertTrue(result(head + keep + share + ask))
+        self.assertFalse(result(head + keep + ask))
+        self.assertFalse(result(head + "可以各自修改或共用，任務不變。\n" + ask))
+
     def test_command_oracle_never_falls_back_to_skill_read_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)

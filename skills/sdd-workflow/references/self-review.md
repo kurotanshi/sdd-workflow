@@ -1,6 +1,6 @@
 # Self-review reference
 
-Run this adversarial review only on explicit `自審提案`. Read this file fully before reviewing. It never approves, implements, or changes lifecycle status.
+Run this adversarial review only on explicit `自審提案`. It never approves, implements, or changes lifecycle status.
 
 ## Canonical status
 

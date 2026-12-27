@@ -25,12 +25,14 @@ terminal recovery, or doctor finding.
 | `withdraw_acceptance` | Accepted evidence no longer covers the result; withdraw with the reason, rework, and accept again |
 | `commit_product_changes` | List the reported paths and ask for commit authorization; never accept uncommitted results |
 | `select_delivery_target` | Pass the PR's target branch as `--target`; ask only when it is unknown |
-| `inspect_git_repository` | Report the missing Git evidence; do not switch to local closure on your own |
+| `inspect_git_repository` | Report the missing or unreadable Git evidence; do not switch to local closure or assume that no conflict exists |
 | `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
 | `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
 | `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
 | `request_new_confirmation` | The confirmed proposal changed; report the new preflight and ask for a new `確認放棄 <short-name>` |
 | `resume_operation` | Follow Takeover evidence below; run only the reported command and arguments |
+| `select_proposal_worktree` | Another worktree has completed tasks that are open here. Continue there, or ask which copy is authoritative; never redo or copy the work |
+| `review_upstream_progress` | The fetched upstream holds newer proposal progress. Report it and ask before updating this branch |
 | `use_current_evidence` | Discard the older summary and continue from the current result |
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
 | `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
@@ -57,13 +59,15 @@ counts but structural, path, or schema errors remain blocking. Its report must:
 
 - name the canonical proposal and progress;
 - warn that implementation and Git changes are retained;
-- print labeled `snapshot.proposal_sha256` and `snapshot.tasks_sha256`; and
+- print labeled `snapshot.proposal_sha256`, `snapshot.tasks_sha256`, and
+  `change.change_id` when it is not null; and
 - request exact `確認放棄 <short-name>`.
 
-Execution requires those same two hashes in the current conversation. Rerun
-preflight with them as `--confirmed-proposal-sha256` and
-`--confirmed-tasks-sha256`; the CLI compares them and refuses a changed
-proposal. Use only the snapshot digest returned with `confirmation: matched`.
+Execution requires those same values in the current conversation. Rerun
+preflight with them as `--confirmed-proposal-sha256`,
+`--confirmed-tasks-sha256`, and, for a reported ID, `--confirmed-change-id`;
+the CLI compares them and refuses a changed or different proposal. A blocking
+error means there is nothing to confirm yet; follow its action. Use only the snapshot digest returned with `confirmation: matched`.
 Never substitute a fresh value, reuse another short name/session, or persist
 confirmation in a file.
 
@@ -84,16 +88,19 @@ In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally
 cannot prove that the previous Agent stopped (`writer_activity: not_verified`).
 If the user has not said so and nothing shows an interruption, ask once.
 An approved proposal with no progress and no uncommitted task work is not a
-takeover: implement it without asking.
+takeover: implement it without asking. With `parallel_plan: true` that also
+requires no `worker_branches` in `parallel-plan`: a worker may still be
+running even when this worktree is clean. Inspect each such worktree first.
 
 | `next_step` | Required behavior |
 | --- | --- |
-| `resume_operation` | Run `last_operation.resume` exactly: its command, the short name, then its arguments. It was already authorized. Then rerun `handoff` |
+| `resume_operation` | Run `last_operation.resume` exactly: its command, the short name, then its arguments. The evidence proves an authorized write, so a failing `status` or an earlier confirmation from another conversation does not block it; `abandon` included. If it is refused, stop. Then rerun `handoff` |
 | `continue_task` | Review uncommitted changes for `next_task`, verify, then continue |
 | `request_approval` | Stop for `開始實作` |
 | `revise_and_reapprove` | Stop; use the explicit revision flow |
 | `request_acceptance`, `await_integration`, `rework_acceptance` | Follow the acceptance rules |
 | `stop` | Do not write; report every error and its action |
+| `rebuild_index` | The closure is committed; only the derived INDEX is stale. Run `rebuild-index` |
 | `none` | The record is closed |
 
 `last_operation.state: committed` answers a lost response: do not repeat it.
@@ -109,8 +116,8 @@ paths, blockers, next step, worktree path and branch, and the fingerprint.
 ## Acceptance and integration evidence
 
 `accept` changes only machine metadata; the canonical status stays `approved`.
-If its response is lost, rerun `status`: an `acceptance` in `data.change` with
-the same summary and head commit means it was recorded. Repeating identical
+If its response is lost, rerun `status`: a `data.change.acceptance` with the
+same `summary` and `head_commit` means it was recorded. Repeating identical
 arguments then returns `ALREADY_APPLIED`. After a withdrawal, an old request
 is rejected until it names the withdrawn ID with `--supersedes`; read the
 expected ID from `last_withdrawn_acceptance` and renew the user's acceptance
@@ -122,6 +129,7 @@ A pending integration is not an error. Explain each `delivery.reasons` value:
 | --- | --- |
 | `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
 | `unaccepted_changes_in_integration` | The commit that integrated it also carries files outside the acceptance |
+| `product_and_record_not_integrated_together` | The product and its acceptance record were each found, but never in one target version, for example after a revert |
 | `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
 | `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
 | `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |

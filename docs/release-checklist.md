@@ -68,7 +68,7 @@ or maintain a second eval configuration.
 - [ ] Classify every valid failure and invalid attempt. Do not replace a valid
   non-adherent run or erase a Critical Violation through retry.
 - [ ] Use `--full-benchmark` only for an explicitly requested three-run full
-  matrix (`20 × 2 × 3 = 120` slots). Record it separately from release evidence.
+  matrix (`22 × 2 × 3 = 132` slots). Record it separately from release evidence.
 
 The in-progress v1.4.0 matrix remains historical v1 evidence and completes
 under its original policy. Do not modify, rescore, replace, or rerun its raw

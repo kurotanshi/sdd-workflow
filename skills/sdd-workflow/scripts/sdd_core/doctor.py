@@ -24,7 +24,7 @@ from .git_state import inspect_tracking
 from .managed_state import ManagedStateError, compare_attested_state
 from .parser_v1 import parse_with_schema
 from .parser_v1 import SUPPORTED_SCHEMA_VERSIONS, select_schema_from_document
-from .runtime_discovery import RuntimeDiscoveryError, load_identity
+from .runtime_discovery import RuntimeDiscoveryError, load_identity, validate_handshake
 from .runtime_identity import PACKAGE_ROOT, SKILL_FILE, runtime_handshake
 from .scanner import scan_tasks
 from .version import ENGINE_VERSION, engine_generation
@@ -350,6 +350,12 @@ def diagnose_runtime_package() -> tuple[DoctorFinding, ...]:
                 "Installed Skill bytes differ from the runtime identity manifest",
             ),
         )
+    try:
+        validate_handshake(
+            {"output_version": handshake["cli_output_version"], "data": handshake}, identity
+        )
+    except RuntimeDiscoveryError as error:
+        return (DoctorFinding(error.code, error.action, "runtime-package", str(error)),)
     return ()
 
 

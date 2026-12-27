@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 from .active_metadata import (
     TERMINAL_FIELDS,
@@ -122,7 +123,7 @@ def require_archivable(
             "complete_research_conclusion",
             "archive requires a non-empty canonical research conclusion",
         )
-    return _validate_attested_approval(paths, model)
+    return validate_attested_approval(paths, model)
 
 
 def validate_archive(
@@ -186,7 +187,7 @@ def validate_abandon(
         )
     metadata: ActiveMetadata | None
     if model.status == "approved":
-        metadata = _validate_attested_approval(paths, model)
+        metadata = validate_attested_approval(paths, model)
         _require_no_acceptance(metadata)
     else:
         metadata = _validate_draft_abandonment(paths, model)
@@ -348,96 +349,123 @@ def resume_staged_terminal_transition(
         value = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    terminal = value.get("terminal") if isinstance(value, dict) else None
-    if not isinstance(terminal, dict):
+    if not isinstance(value, dict) or not isinstance(value.get("terminal"), dict):
         return None
-    if "workflow" in terminal:
-        raise TransitionError("AMBIGUOUS_STATE", "inspect_machine_metadata",
-                              "Fixed terminal evidence cannot be moved as a flat proposal")
-    operation = terminal.get("operation")
-    source_snapshot = terminal.get("source_snapshot")
-    expected_terminal = "completed" if command == "archive" else "abandoned"
+    validation = verify_staged_closure(paths, model, value)
     if (
-        terminal.get("short_name") != model.short_name
-        or terminal.get("terminal_status") != expected_terminal
-        or terminal.get("summary") != summary
-        or not isinstance(operation, dict)
-        or operation.get("kind") != command
-        or not isinstance(source_snapshot, dict)
-        or source_snapshot.get("snapshot_digest") != expected_snapshot
+        validation.command != command
+        or validation.summary != summary
+        or validation.before_snapshot.snapshot_digest != expected_snapshot
     ):
-        raise TransitionError(
-            "AMBIGUOUS_STATE",
-            "inspect_machine_metadata",
-            "Staged terminal metadata does not prove the requested operation",
-        )
-    try:
-        snapshot = SnapshotManifest(
-            snapshot_version=source_snapshot["snapshot_version"],
-            proposal_sha256=source_snapshot["proposal_sha256"],
-            tasks_sha256=source_snapshot["tasks_sha256"],
-            snapshot_digest=source_snapshot["snapshot_digest"],
-        )
-        destination = paths.sdd_root / "archive" / terminal["destination_directory"]
-        validation = TerminalValidation(
-            command=command,
-            source_status=terminal["source_status"],
-            terminal_status=terminal["terminal_status"],
-            archive_date=terminal["archive_date"],
-            destination=destination,
-            summary=summary,
-            index_summary=fold_summary_for_index(summary),
-            before_snapshot=snapshot,
-            metadata=None,
-        )
-    except (KeyError, TypeError, ValueError) as error:
-        raise TransitionError(
-            "AMBIGUOUS_STATE",
-            "inspect_machine_metadata",
-            "Staged terminal metadata is incomplete",
-        ) from error
-    operation_id = _terminal_operation_id(validation)
-    if operation.get("operation_id") != operation_id:
-        raise TransitionError(
-            "AMBIGUOUS_STATE",
-            "inspect_machine_metadata",
-            "Staged terminal operation identity does not match its inputs",
-        )
-    if destination.exists() or destination.is_symlink():
-        raise TransitionError(
-            "AMBIGUOUS_STATE",
-            "inspect_archive_state",
-            "Source and destination both exist for a staged terminal operation",
-        )
+        raise _ambiguous("Staged terminal metadata does not prove the requested operation")
     if model.status == validation.source_status:
-        if current_snapshot.snapshot_digest != expected_snapshot:
-            raise TransitionError(
-                "ERROR_SNAPSHOT_MISMATCH", "refresh_status", "Staged source bytes changed"
-            )
+        _require_snapshot(current_snapshot, expected_snapshot)
         atomic_replace_bytes(
             paths.proposal,
             replace_status(
                 paths.proposal.read_bytes(), validation.source_status, validation.terminal_status
             ),
         )
-    elif model.status == validation.terminal_status:
-        source_proposal = replace_status(
-            paths.proposal.read_bytes(), validation.terminal_status, validation.source_status
+    return _finish_terminal(paths.directory, validation, _terminal_operation_id(validation))
+
+
+def verify_staged_closure(
+    paths: ProposalPaths, model: CanonicalProposal, value: dict[str, Any]
+) -> TerminalValidation:
+    """Prove an interrupted legacy closure from its own bytes, without writing.
+
+    Takeover reports and the retry itself share this check, so a retry is never
+    suggested or executed on contradictory evidence.
+    """
+
+    terminal = value["terminal"]
+    if "workflow" in terminal:
+        raise _ambiguous("Fixed terminal evidence cannot be moved as a flat proposal")
+    try:
+        operation = terminal["operation"]
+        command = operation["kind"]
+        source_status = terminal["source_status"]
+        suffix = {"archive": "", "abandon": "-abandoned"}[command]
+        archive_date = date.fromisoformat(terminal["archive_date"]).isoformat()
+        source = terminal["source_snapshot"]
+        validation = TerminalValidation(
+            command=command,
+            source_status=source_status,
+            terminal_status=terminal["terminal_status"],
+            archive_date=archive_date,
+            destination=paths.sdd_root / "archive" / terminal["destination_directory"],
+            summary=terminal["summary"],
+            index_summary=fold_summary_for_index(terminal["summary"]),
+            before_snapshot=SnapshotManifest(
+                snapshot_version=source["snapshot_version"],
+                proposal_sha256=source["proposal_sha256"],
+                tasks_sha256=source["tasks_sha256"],
+                snapshot_digest=source["snapshot_digest"],
+            ),
+            metadata=None,
         )
-        reconstructed = build_snapshot(source_proposal, paths.tasks.read_bytes())
-        if reconstructed.snapshot_digest != expected_snapshot:
-            raise TransitionError(
-                "AMBIGUOUS_STATE",
-                "inspect_machine_metadata",
-                "Terminal status is staged but the exact source snapshot cannot be reconstructed",
-            )
-    else:
+        consistent = (
+            terminal["short_name"] == model.short_name == paths.directory.name
+            and terminal["destination_directory"] == f"{archive_date}-{model.short_name}{suffix}"
+            and validation.terminal_status == {"archive": "completed", "abandon": "abandoned"}[command]
+            and source_status in (("approved",) if command == "archive" else ("approved", "draft"))
+            and operation == value.get("last_operation")
+            and operation["operation_id"] == _terminal_operation_id(validation)
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise _ambiguous("Staged terminal metadata is incomplete") from error
+    if not consistent:
+        raise _ambiguous("Staged terminal operation identity does not match its inputs")
+    if validation.destination.exists() or validation.destination.is_symlink():
         raise TransitionError(
             "AMBIGUOUS_STATE",
-            "inspect_machine_metadata",
-            "Current status is incompatible with staged terminal evidence",
+            "inspect_archive_state",
+            "Source and destination both exist for a staged terminal operation",
         )
-    return _finish_terminal(paths.directory, validation, operation_id)
+    proposal = paths.proposal.read_bytes()
+    if model.status == validation.terminal_status:
+        proposal = replace_status(proposal, validation.terminal_status, source_status)
+    elif model.status != source_status:
+        raise _ambiguous("Current status is incompatible with staged terminal evidence")
+    if build_snapshot(proposal, paths.tasks.read_bytes()) != validation.before_snapshot:
+        if model.status == source_status:
+            raise TransitionError(
+                "ERROR_SNAPSHOT_MISMATCH", "refresh_status", "Staged source bytes changed"
+            )
+        raise _ambiguous(
+            "Terminal status is staged but the exact source snapshot cannot be reconstructed"
+        )
+    after = replace(model, status=validation.terminal_status)
+    if source_status == "approved":
+        validate_attested_approval(paths, after)
+    elif "approval" in value:
+        metadata = parse_active_metadata((paths.directory / ".sdd/metadata.json").read_bytes())
+        if metadata.attestation is not None and compare_attested_state(
+            metadata.attestation, after, metadata
+        ):
+            raise _ambiguous("Staged terminal metadata differs from its attestation")
+    return validation
+
+
+def staged_summary(paths: ProposalPaths) -> str:
+    """The summary an interrupted closure recorded, for an exact retry."""
+
+    try:
+        value = json.loads((paths.directory / ".sdd/metadata.json").read_bytes())
+        terminal = next(value[name] for name in TERMINAL_FIELDS.values() if name in value)
+        summary = terminal["summary"]
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+        raise TransitionError(
+            "ERROR_STAGED_SUMMARY_UNAVAILABLE", "refresh_status",
+            "No interrupted closure recorded a summary to reuse",
+        ) from error
+    if not isinstance(summary, str) or not summary.strip():
+        raise _ambiguous("Staged terminal metadata has no valid summary")
+    return summary
+
+
+def _ambiguous(message: str) -> TransitionError:
+    return TransitionError("AMBIGUOUS_STATE", "inspect_machine_metadata", message)
 
 
 def find_committed_terminal_retry(
@@ -645,7 +673,7 @@ def _validate_draft_abandonment(
     return metadata
 
 
-def _validate_attested_approval(
+def validate_attested_approval(
     paths: ProposalPaths, model: CanonicalProposal
 ) -> ActiveMetadata:
     machine = paths.directory / ".sdd"
@@ -737,7 +765,7 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
     """Verify a fixed terminal from its source bytes, including interrupted writes."""
     if not paths.in_place:
         return None
-    from .parser_v1 import parse_with_schema
+    from .parser_v1 import parse_with_schema, select_schema_from_document
     from .scanner import scan_tasks
 
     machine = paths.directory / ".sdd"
@@ -751,6 +779,7 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
     tasks = paths.tasks.read_bytes()
     model = parse_with_schema(short_name=paths.directory.name, proposal_text=proposal.decode(),
                               task_scan=scan_tasks(tasks.decode())).model
+    schema = select_schema_from_document(proposal.decode()).diagnostic
     try:
         value = json.loads(metadata.read_bytes()) if metadata.exists() else {}
         if not isinstance(value, dict):
@@ -760,6 +789,8 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
             if model and model.status in {"completed", "abandoned"}:
                 raise invalid
             return None
+        if schema is not None:
+            raise TransitionError(schema.code, "use_supported_engine", schema.message)
         terminal = value[TERMINAL_FIELDS[version]]
         if (model is None or not isinstance(terminal, dict)
                 or terminal["workflow"] != paths.workflow
@@ -793,7 +824,7 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
                 or terminal["operation"]["operation_id"] != _terminal_operation_id(validation)):
             raise invalid
         if source == "approved":
-            _validate_attested_approval(paths, replace(model, status=status))
+            validate_attested_approval(paths, replace(model, status=status))
         elif paths.workflow == IN_PLACE_WORKFLOW:
             managed = load_in_place_metadata(paths)
             if managed.attestation is None or compare_attested_state(

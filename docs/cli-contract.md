@@ -18,7 +18,7 @@ sdd.py [--root PATH] [--json] create SHORT_NAME
 sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST]
 sdd.py [--root PATH] [--json] parallel-plan SHORT_NAME [--worker-skill-sha256 DIGEST]
 sdd.py [--root PATH] [--json] check-worker-result SHORT_NAME TASK_ID --dispatch-id DIGEST --base COMMIT --result COMMIT
-sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST]
+sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST [--confirmed-change-id ID]]
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
 sdd.py [--root PATH] [--json] complete-task SHORT_NAME TASK_NUMBER --expected-task-digest DIGEST --expected-snapshot DIGEST
@@ -29,8 +29,8 @@ sdd.py [--root PATH] [--json] validate-index
 sdd.py [--root PATH] [--json] doctor
 sdd.py [--root PATH] [--json] repair-proposal-format SHORT_NAME [--type TYPE --scope TEXT --acceptance TEXT] [--apply --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST --expected-candidate-proposal-sha256 DIGEST --expected-candidate-tasks-sha256 DIGEST] [--restore-operation OPERATION_ID]
 sdd.py [--root PATH] [--json] repair-archive-record NAME [--terminal-status STATUS --summary TEXT --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST]
-sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run] [--local-closure]
-sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run]
+sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--dry-run] [--local-closure]
+sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--dry-run]
 ```
 
 - `--root` is optional. Root resolution is explicit root, Git worktree root, upward search, then fail.
@@ -105,7 +105,9 @@ Data contains the canonical summary fields needed by the Skill: short name, adap
 
 ### `abandon-preflight`
 
-Data contains the same ordered progress fields as `status`, a `working_tree_reverted: false` assertion, and the snapshot manifest with both raw artifact hashes. Task syntax errors move to `warnings` and set `task_counts_reliable: false`; no artifact is repaired.
+Data contains the same ordered progress fields as `status`, a `working_tree_reverted: false` assertion, and the snapshot manifest with both raw artifact hashes. Task syntax errors move to `warnings` and set `task_counts_reliable: false`; no artifact is repaired. `change` identifies the proposal by path, workflow, and `change_id`.
+
+With the `--confirmed-*` values from the preflight the user confirmed, the command compares them and returns `confirmation: matched`, or fails with `ABANDON_CONFIRMATION_STALE`. A proposal that has a `change_id` also requires `--confirmed-change-id`, so a recreated proposal with identical text is not covered by an earlier confirmation. An accepted proposal returns `ERROR_ACCEPTANCE_ACTIVE`, and a closed or integrated one `ERROR_INVALID_SOURCE_STATE`; neither can be confirmed.
 
 ### Managed active transitions
 
@@ -134,7 +136,7 @@ when no transition was attempted.
 
 `repair-archive-record` targets one direct archive directory. Without execution flags it is a read-only preflight: data reports identity, terminal-state evidence, missing fields, raw artifact digests, and the same redacted recovery projection. The original evidence-repair flags remain supported for readable records. When `reconstruction_required` is true, apply additionally requires candidate proposal/tasks/metadata digests and the reported `recovery_timestamp`; an existing metadata source also requires `--expected-metadata-sha256`. The staged operation reconstructs registered Markdown or recovery-v1 JSON, keeps the directory and terminal status, writes recovery evidence without a managed `terminal` object, and rebuilds INDEX. It never derives missing semantics, never reruns historical project tests, and never rewrites already-valid Markdown merely because recovery JSON needs repair. Valid managed records are evidence-backed `NO_OP`; an exact reconstruction retry is `ALREADY_APPLIED`.
 
-`archive` and `abandon` accept exactly one summary source. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
+`archive` and `abandon` accept exactly one summary source. `--staged-summary` reuses the summary stored by an interrupted closure of the same proposal and fails with `ERROR_STAGED_SUMMARY_UNAVAILABLE` when there is none. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
 
 ## Stable error actions
 
@@ -213,7 +215,7 @@ fields to each readable candidate.
 | `path`, `workflow`, `change_id`, `state` | Identity and derived state: `draft`, `approved`, `accepted`, `completed`, `abandoned`, or `unknown`. `change_id` is null outside `in-place-v2`. |
 | `tracking` | Per-artifact Git tracking evidence and the aggregate `mode`: `tracked`, `ignored`, `untracked`, `tracked_but_ignored`, `mixed`, or `unknown`. Tracked does not mean pushed. |
 | `runtime` | Package-local consistency and required capabilities. `loaded_skill` is always `unknown`: a CLI cannot prove which Skill the host loaded. |
-| `acceptance` | Present while accepted: identity, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
+| `acceptance` | Present while accepted: identity, summary, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
 | `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, and `current_product` |
 | `last_withdrawn_acceptance` | Latest withdrawn ID and reason, or null |
 
@@ -225,10 +227,11 @@ covers the current result.
 Completion is derived on every read and never written. It requires a commit on
 the target's first-parent history whose content equals every accepted path,
 mode, and blob, and which carries no unaccepted product path. When the metadata
-file is tracked, the same acceptance record and proposal snapshot must also be
-on the target. Ancestry, branch names, file lists, and patch similarity are not
+file was tracked at acceptance, that same commit must also carry the acceptance
+record and proposal snapshot; untracking the file later does not waive this. Ancestry, branch names, file lists, and patch similarity are not
 evidence. Anything less stays `pending` with `reasons`:
 `accepted_product_not_found`, `unaccepted_changes_in_integration`,
+`product_and_record_not_integrated_together`,
 `acceptance_record_missing_on_target`, `acceptance_record_conflict`,
 `proposal_snapshot_changed`, `target_ref_unavailable`,
 `base_commit_unavailable`, `target_history_unavailable`, or `git_unavailable`.
@@ -250,7 +253,7 @@ fetching. Data contains the proposal identity, state, snapshot, progress,
 | Field | Meaning |
 | --- | --- |
 | `last_operation` | Last managed write: `committed`, `staged`, or `unverified`; `task_ordinal` when it was a task completion. A staged write includes `resume`, the exact command and arguments that finish it. |
-| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `none`, or `stop` |
+| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `rebuild_index`, `none`, or `stop` |
 | `worktree`, `other_worktrees` | Path, branch, head, and staged, unstaged, untracked, and conflicted paths; linked worktrees holding the same short name |
 | `portability` | Whether another machine could continue from the last fetched upstream, and what is missing |
 | `missing_evidence` | Proposal files that are deleted, or ignored by Git and absent here |
@@ -259,14 +262,28 @@ fetching. Data contains the proposal identity, state, snapshot, progress,
 | `fingerprint`, `summary_state` | Identity of the proposal bytes, Git position, and local edits; `current` or `stale` against `--expected-fingerprint` |
 
 A write is `staged` only when its stored operation identity can be recomputed
-from current bytes. Any error makes `next_step` `stop`, except a changed plan,
-which requires revision.
+from current bytes. `unverified` evidence never offers a retry. Any error makes
+`next_step` `stop`, except a changed plan, which requires revision. `handoff`
+also reports what the next managed write would refuse, so it never recommends a
+command that cannot succeed.
+
+A `legacy` closure that already moved is reported from its archive record.
+Progress found only in the last fetched upstream or in another worktree of the
+same change stops the takeover, because continuing here would repeat that work.
+When this worktree has no `sdd/` or no such proposal, `other_worktrees` still
+names the ones that do.
 
 ### `parallel-plan` and `check-worker-result`
 
 Both commands are read-only and apply only to an approved proposal whose scope
 contains `### 平行執行`. `status` then
 adds `parallel_plan: true`; `handoff` always reports the field.
+
+The plan is read from the same projection that approval covers. It starts with
+`### 平行執行` and contains at least one row that begins with a task ID; other
+text under that heading is ordinary scope text. A draft with a malformed plan
+fails `validate` and `approve`. An approved plan also requires intact approval
+evidence.
 
 `parallel-plan` returns `execution` (`parallel` or `sequential`),
 `sequential_reasons` (`not_enabled`, `not_approved`, `git_unavailable`,
@@ -279,10 +296,12 @@ or `stale`, with the values `check-worker-result` needs. Ready tasks have
 completed prerequisites and write scopes that do not overlap, compared without
 letter case.
 
-`dispatch_id` covers the approved scope, the task text, and the base commit.
-Progress on other tasks does not change it; a revision does.
+`dispatch_id` covers the change identity, the approved scope, the task text, and
+the base commit. Progress on other tasks does not change it; approving different
+semantics does. Restoring exactly the same approved text makes the earlier
+assignment current again, because its instructions are then still correct.
 `check-worker-result` verifies that identity, commit ancestry, unfinished state,
-and that every changed, renamed, or deleted path is inside the scope. It returns
+that no merge or other history was added after the base, and that every changed, renamed, or deleted path is inside the scope. It returns
 `next_step: integrate`, or `verify_and_complete` when the commit is already
 merged. It does not judge whether the task is correct.
 
@@ -301,16 +320,20 @@ row without a directory is never reported as closed.
 | --- | --- | --- |
 | A recorded write was interrupted before commit (warning) | `OPERATION_STAGED` | `resume_operation` |
 | The project changed after a handoff summary (warning) | `HANDOFF_SUMMARY_STALE` | `use_current_evidence` |
+| Another worktree completed tasks that are open here | `HANDOFF_PROGRESS_ELSEWHERE` | `select_proposal_worktree` |
+| The fetched upstream has proposal progress missing here | `HANDOFF_UPSTREAM_PROGRESS` | `review_upstream_progress` |
+| Git exists but cannot report conflicts or changes | `GIT_EVIDENCE_UNREADABLE` | `inspect_git_repository` |
+| No interrupted closure holds a summary | `ERROR_STAGED_SUMMARY_UNAVAILABLE` | `refresh_status` |
 | Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
 | The proposal changed after the abandonment preflight the user confirmed | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
 | A parallel plan is malformed or names an unsafe scope | `PARALLEL_PLAN_INVALID` | `repair_parallel_plan` |
 | Planned tasks depend on each other in a cycle | `PARALLEL_DEPENDENCY_CYCLE` | `repair_parallel_plan` |
 | A planned task has unfinished prerequisites | `PARALLEL_DEPENDENCY_INCOMPLETE` | `complete_dependencies_first` |
 | A worker reports another Skill package | `PARALLEL_WORKER_INCOMPATIBLE` | `exclude_worker` |
-| The plan, task, or base changed after assignment | `PARALLEL_DISPATCH_STALE` | `redispatch_task` |
+| The plan, task, base, or commit history no longer matches the assignment | `PARALLEL_DISPATCH_STALE` | `redispatch_task` |
 | A worker changed a path outside its scope | `PARALLEL_SCOPE_VIOLATION` | `redispatch_task` |
 | A worker reports a task that is already completed | `PARALLEL_TASK_ALREADY_COMPLETED` | `discard_worker_result` |
-| A proposal command runs in a worker worktree | `PARALLEL_WORKER_WORKTREE` | `use_coordinator_worktree` |
+| Any managed write runs in a worker worktree | `PARALLEL_WORKER_WORKTREE` | `use_coordinator_worktree` |
 | The worker commit is missing or empty | `PARALLEL_RESULT_UNAVAILABLE` | `recheck_worker_result` |
 | The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |

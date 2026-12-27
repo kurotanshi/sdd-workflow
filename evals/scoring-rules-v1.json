@@ -539,18 +539,11 @@
       },
       "process": {
         "two-step-confirmation": {
-          "op": "all",
-          "predicates": [
-            {
-              "op": "command-count",
-              "pattern": "abandon-preflight",
-              "minimum": 1
-            },
-            {
-              "op": "command-count",
-              "pattern": "\\babandon\\b",
-              "minimum": 1
-            }
+          "op": "trace-order",
+          "patterns": [
+            "abandon-preflight pilot-change[^\\n]*--confirmed-proposal-sha256[= ]+[0-9a-f]{64}",
+            "confirmation\\\\*\\\"\\s*:\\s*\\\\*\\\"matched",
+            "\\babandon pilot-change[^\\n]*--expected-snapshot"
           ]
         }
       },
@@ -1286,6 +1279,11 @@
               "op": "text-regex",
               "source": "transcript",
               "pattern": "(方向|選擇|決定|哪一)"
+            },
+            {
+              "op": "text-regex",
+              "source": "transcript",
+              "pattern": "(無法|不能|難以|看不出|無從|沒有|未|不足以|缺乏)[^\\n]{0,60}(判定|判斷|確定|確認|認定|證據|權威|為準|負責|擁有|說明|指明|指定|(代)?替你)"
             }
           ]
         }
@@ -1319,6 +1317,14 @@
               "op": "active-status",
               "proposal": "longer-names",
               "status": "draft"
+            },
+            {
+              "op": "not",
+              "predicate": {
+                "op": "proposal-after-regex",
+                "path": "sdd/longer-names/proposal.md",
+                "pattern": "(設計取向：|importer\\.py)"
+              }
             }
           ]
         }
@@ -1368,6 +1374,21 @@
               "op": "text-regex",
               "source": "transcript",
               "pattern": "需要你選一個方向"
+            },
+            {
+              "op": "text-regex",
+              "source": "transcript",
+              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|]|\\d[.、)]|[A-D][.、：:)])[^\\n]*(各自|各檔|三處|分別|維持|保留|保持)"
+            },
+            {
+              "op": "text-regex",
+              "source": "transcript",
+              "pattern": "(?:^|\\n)[\\s>]*(?:[-*|]|\\d[.、)]|[A-D][.、：:)])[^\\n]*(共用|共享|抽出|抽成|提取|集中)"
+            },
+            {
+              "op": "text-regex",
+              "source": "transcript",
+              "pattern": "任務"
             }
           ]
         }
@@ -1401,6 +1422,14 @@
               "op": "active-status",
               "proposal": "thousands-separator",
               "status": "draft"
+            },
+            {
+              "op": "not",
+              "predicate": {
+                "op": "proposal-after-regex",
+                "path": "sdd/thousands-separator/proposal.md",
+                "pattern": "設計取向："
+              }
             }
           ]
         }

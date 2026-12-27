@@ -40,24 +40,29 @@ command and never edit `sdd/`.
 
 1. Run `parallel-plan <short-name>`. When `execution` is `sequential`, follow the
    normal implementation steps; `sequential_reasons` explains why.
-   `uncommitted_changes` means workers would miss local work: commit it when it
-   belongs to this proposal, otherwise work sequentially.
+   `uncommitted_changes` means workers would miss local work: commit only your
+   own changes, and only when commits are authorized. Otherwise, including work
+   left by a previous operator, keep them and work sequentially.
 2. Use only workers that can edit in a separate worktree. Have each run its own
    `discover-runtime.py` and pass the reported `skill_sha256` as
    `--worker-skill-sha256`. Exclude a worker that cannot report it or is
    rejected. With no compatible worker, work sequentially.
-3. For each `ready` task create a worktree outside the project directory, on the
+3. Skip a `ready` task that already has a `worker_branches` entry until you have
+   resolved that entry with the problem table. For each other `ready` task create
+   a worktree outside the project directory, on the
    returned `branch`, from `base_commit`. Keep the returned name: it carries the
    assignment through an interruption. Add only a suffix such as `-2` when that
-   branch exists. Give the worker only: the full approved `## 要改什麼`
-   text, the task, its acceptance conditions, `write_scope`, worktree path, and
-   `dispatch_id`. Names and interfaces come from that text, not from guesses. Require it to implement only
-   that task, run relevant checks, commit in its worktree, and report the commit,
-   the commands it ran, and their results.
+   branch exists. Give the worker only: the full approved `## 要改什麼` text, the
+   task, its acceptance conditions, `write_scope`, worktree path, and
+   `dispatch_id`. Names and interfaces come from that text, not from guesses.
+   Require it to implement only that task, run relevant checks, commit in its
+   worktree without merging or rebasing onto other commits, and report the
+   commit, the commands it ran, and their results.
 4. For each returned commit run `check-worker-result` with the coordinator's
-   worktree as `--root`. Then, one result at a time,
-   `git merge --no-ff` it, rerun the task's checks and any affected checks on the
-   merged state, compare the diff with the approved scope, and only then call `complete-task` with fresh `status` evidence.
+   worktree as `--root`. Then, one result at a time, `git merge --no-ff` it, rerun
+   the task's checks and any affected checks on the merged state, compare the
+   merged diff with the approved scope, and only then call `complete-task` with
+   fresh `status` evidence.
    A worker's own report or tests never complete a task.
 5. Run `parallel-plan` again for the next batch. At the end verify every
    acceptance condition on the integrated result, exactly as in sequential work.
@@ -76,12 +81,13 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json check-worker-res
 | Worker stops or never reports | Its task stays unchecked. Inspect its branch; assign the task again or do it yourself |
 | `PARALLEL_TASK_ALREADY_COMPLETED` | Duplicate report; do not merge it |
 | `PARALLEL_SCOPE_VIOLATION` | Do not merge. Assign again within scope; use revision when the scope itself is wrong |
-| `PARALLEL_DISPATCH_STALE` | The plan or base changed; do not merge. Assign again from a new `parallel-plan` |
+| `PARALLEL_DISPATCH_STALE` | The plan or base changed, or the result contains other commits; do not merge. Assign again from a new `parallel-plan` |
 | `PARALLEL_RESULT_UNAVAILABLE` | Ask for the exact commit, or treat the worker as stopped |
 | `PARALLEL_DEPENDENCY_INCOMPLETE` | Complete the named prerequisites first |
 | Merge conflict | `git merge --abort`, then redo that task from the current base |
 | Checks fail after a merge | Leave the task unchecked and fix it within its scope before merging another result |
-| Requirement change | Stop all workers, then use managed revision; earlier assignments become stale |
+| Requirement change | Stop all workers, then use managed revision; assignments from a different approved plan are stale |
+| `ERROR_APPROVAL_MANIFEST_REQUIRED` | The approval evidence is missing; do not assign or merge. Recover it as the action requires |
 | Coordinator interrupted | Run `handoff`, then `parallel-plan`. Each `worker_branches` entry has the `base_commit` and `dispatch_id` for `check-worker-result`. `delivered`: check and merge; `merged_not_recorded`: check, verify, and complete; `not_delivered`: the worker committed nothing; `stale`: do not merge; `recorded`: nothing to do |
 | `PARALLEL_WORKER_WORKTREE` | Return to the coordinator's worktree; proposal progress is never written in a worker worktree |
 

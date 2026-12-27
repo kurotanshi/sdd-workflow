@@ -126,20 +126,22 @@ class GitRepository:
             raise GitEvidenceError("target history is unavailable")
         return tuple(_decode(result.stdout).split())
 
-    def worktree_changes(self, pathspecs: Iterable[str] = ()) -> tuple[tuple[str, str], ...]:
+    def worktree_changes(
+        self, pathspecs: Iterable[str] = (), *, errors: str = "strict"
+    ) -> tuple[tuple[str, str], ...]:
         output = self.raw(
             "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames",
             "--untracked-files=all", "--", *[str(self.top / item) for item in pathspecs],
         )
         return tuple(
-            (_decode(record[:2]), _decode(record[3:]))
+            (_decode(record[:2]), _decode(record[3:], errors))
             for record in output.split(b"\0") if record
         )
 
 
-def _decode(value: bytes) -> str:
+def _decode(value: bytes, errors: str = "strict") -> str:
     try:
-        return value.decode("utf-8", errors="strict")
+        return value.decode("utf-8", errors=errors)
     except UnicodeDecodeError as error:
         raise GitEvidenceError("Git paths must be valid UTF-8") from error
 

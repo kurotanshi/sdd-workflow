@@ -25,14 +25,15 @@ from .discovery import (
     ProposalPaths,
     detect_workflow,
     fixed_root,
+    has_artifacts,
     list_proposal_paths,
     resolve_proposal_paths,
 )
 from .managed_state import ManagedStateError
 from .parser_v1 import parse_with_schema, select_schema_from_document
 from .scanner import scan_tasks
-from .snapshot import SnapshotManifest, build_snapshot
-from .terminal_transitions import fixed_record
+from .snapshot import build_snapshot
+from .terminal_transitions import fixed_record, validate_attested_approval
 from .transitions import TransitionError, load_in_place_metadata
 
 
@@ -101,13 +102,12 @@ class ChangeScan:
         return tuple(item for item in self.diagnostics if scope in item.scopes)
 
 
-def describe_change(
-    paths: ProposalPaths, *, snapshot: SnapshotManifest | None = None, status: str | None = None
-) -> ChangeRecord:
+def describe_change(paths: ProposalPaths) -> ChangeRecord:
     """Project one complete directory; raises typed errors on contradictory evidence."""
 
     schema = select_schema_from_document(paths.proposal.read_text(encoding="utf-8")).version
-    if schema is not None and (status is None or snapshot is None):
+    model = None
+    if schema is not None:
         proposal, tasks = paths.proposal.read_bytes(), paths.tasks.read_bytes()
         snapshot = build_snapshot(proposal, tasks)
         model = parse_with_schema(
@@ -115,7 +115,7 @@ def describe_change(
             proposal_text=proposal.decode("utf-8"),
             task_scan=scan_tasks(tasks.decode("utf-8")),
         ).model
-        status = model.status if model is not None else None
+    status = model.status if model is not None else None
     common: dict[str, Any] = {
         "path": paths.relative, "short_name": paths.directory.name,
         "workflow": paths.workflow, "schema_version": schema, "paths": paths,
@@ -124,7 +124,7 @@ def describe_change(
     if paths.workflow == IN_PLACE_WORKFLOW:
         metadata = load_in_place_metadata(paths)
         common.update(change_id=metadata.change_id, metadata=metadata)
-    if schema is None and not _has_terminal(_read_metadata(paths.directory)[1]):
+    if schema is None:
         # Never decode task content under rules this engine does not know.
         return ChangeRecord(state="unknown", source=paths.workflow, **common)
     terminal = fixed_record(paths)
@@ -147,12 +147,18 @@ def describe_change(
             )
         delivery = evaluate_delivery(paths, metadata, snapshot)
         integrated = delivery["delivery"]["state"] == "integrated"
+        if integrated:
+            # Completed history needs the same local evidence that acceptance did.
+            validate_attested_approval(paths, model)
         return ChangeRecord(
             state="completed" if integrated else "accepted",
             summary=metadata.acceptance["summary"], summary_source="acceptance",
             closed_on=delivery["delivery"]["integrated_on"],
             source=paths.workflow, delivery=delivery, **common,
         )
+    if status in {"completed", "abandoned"}:
+        # A legacy closure commits only when the directory moves to the archive.
+        status = None
     return ChangeRecord(state=status or "unknown", source=paths.workflow, **common)
 
 
@@ -168,21 +174,11 @@ def scan_changes(project_root: Path) -> ChangeScan:
     except ProposalPathError as error:
         parent = None
         diagnostics.append(_diagnostic(error, "sdd/changes"))
-    children = sorted(sdd.iterdir(), key=lambda item: item.name)
+    children = list(sdd.iterdir())
     if parent is not None:
         children = [item for item in children if item != parent]
-        children.extend(sorted(parent.iterdir(), key=lambda item: item.name))
-    elif (sdd / "changes").is_dir() and not (sdd / "changes").is_symlink():
-        hidden = [
-            item.relative_to(root).as_posix() for item in sorted((sdd / "changes").iterdir())
-            if item.is_dir() and not item.is_symlink() and _artifact_evidence(item)
-            and SHORT_NAME_PATTERN.fullmatch(item.name)
-        ]
-        if hidden:
-            diagnostics.append(ChangeDiagnostic(
-                "AMBIGUOUS_STATE", "inspect_project_path", "sdd/changes",
-                "sdd/changes is both a proposal and a container: " + ", ".join(hidden),
-            ))
+        children.extend(parent.iterdir())
+    children.sort(key=lambda item: (item.name, item.as_posix()))
     for child in children:
         relative = child.relative_to(root).as_posix()
         if child == sdd / "archive" or not SHORT_NAME_PATTERN.fullmatch(child.name):
@@ -195,7 +191,7 @@ def scan_changes(project_root: Path) -> ChangeScan:
                 f"Symlinks are unsupported for proposal paths: {child}",
             ))
             continue
-        if not child.is_dir() or not _artifact_evidence(child):
+        if not has_artifacts(child):
             continue
         nested = child.parent != sdd
         in_place = in_place or nested or _claims_in_place(child)
@@ -248,15 +244,6 @@ def _require_scan_root(project_root: Path) -> Path:
     if sdd.is_symlink() or not sdd.is_dir():
         list_proposal_paths(root)  # raises the established typed error
     return sdd
-
-
-def _artifact_evidence(directory: Path) -> bool:
-    """A plain empty directory is not a proposal; any workflow artifact is."""
-
-    return any(os.path.lexists(directory / name) for name in ("proposal.md", "tasks.md")) or any(
-        os.path.lexists(directory / ".sdd" / name)
-        for name in ("metadata.json", "approval-manifest.json")
-    )
 
 
 def _read_metadata(directory: Path) -> tuple[bool, dict[str, Any] | None]:

@@ -12,14 +12,15 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .approval import approval_manifest_sha256, project_approval_manifest
-from .discovery import ProposalPaths
+from .discovery import IN_PLACE_WORKFLOW, ProposalPaths
 from .git_state import GitEvidenceError, GitRepository
 from .model import CanonicalProposal, CanonicalTask
 from .task_identity import task_digest
-from .transitions import TransitionError
+from .transitions import TransitionError, load_in_place_metadata
 
 
 PLAN_HEADING = "### 平行執行"
@@ -27,9 +28,11 @@ WORKER_BRANCH_ROOT = "sdd-worker"
 _TASK_ID = re.compile(r"^(T[1-9][0-9]?)[：:]\s*\S")
 _ID = r"`T[1-9][0-9]?`"
 _ROW = re.compile(
-    rf"^- `(?P<id>T[1-9][0-9]?)`：前置 (?P<needs>無|{_ID}(?:、{_ID})*)；"
+    rf"^`(?P<id>T[1-9][0-9]?)`：前置 (?P<needs>無|{_ID}(?:、{_ID})*)；"
     r"範圍 (?P<scope>`[^`]+`(?:、`[^`]+`)*)$"
 )
+# Older proposals may use the same heading for ordinary prose.
+_ROW_START = re.compile(r"^`?T[1-9][0-9]?\b")
 _BRANCH = re.compile(r"/(?P<id>T[1-9][0-9]?)-(?P<dispatch>[0-9a-f]{12})(?:-[0-9]+)?$")
 _QUOTED = re.compile(r"`([^`]+)`")
 
@@ -58,33 +61,55 @@ class PlannedTask:
 
 
 def _plan_lines(model: CanonicalProposal) -> list[str] | None:
-    body = next((item.body for item in model.sections if item.key == "changes"), ())
+    """Read the plan from the same semantic lines that approval protects.
+
+    Markup that approval ignores therefore cannot switch a plan on or off.
+    """
+
+    items = next((item.semantic_items for item in model.sections if item.key == "changes"), ())
     lines: list[str] | None = None
-    for raw in body:
-        line = raw.strip()
+    headings = 0
+    inside = False
+    for line in items:
         if line == PLAN_HEADING:
-            if lines is not None:
-                raise _invalid(f"{PLAN_HEADING} may appear only once")
-            lines = []
-        elif lines is not None:
-            if line.startswith("### "):
-                break
-            if line:
-                lines.append(line)
+            headings += 1
+            inside, lines = True, lines or []
+        elif line.startswith("### "):
+            inside = False
+        elif inside and lines is not None:
+            lines.append(line)
+    if lines is None or not any(_ROW_START.match(line) for line in lines):
+        return None
+    if headings > 1:
+        raise _invalid(f"{PLAN_HEADING} may appear only once")
     return lines
 
 
 def has_plan(model: CanonicalProposal | None) -> bool:
-    return model is not None and any(
-        line.strip() == PLAN_HEADING
-        for section in model.sections if section.key == "changes"
-        for line in section.body
-    )
+    if model is None:
+        return False
+    try:
+        return parse_plan(model) is not None
+    except TransitionError:
+        return True
 
 
 def parse_plan(model: CanonicalProposal) -> tuple[PlannedTask, ...] | None:
-    """Return the validated plan in task order, or None when not enabled."""
+    """Return the validated plan in task order, or None when not enabled.
 
+    Approval by this runtime rejects an invalid plan and protects a valid one, so
+    an approved text that does not parse is older prose, not a broken plan.
+    """
+
+    try:
+        return _parse_plan(model)
+    except TransitionError:
+        if model.status == "draft":
+            raise
+        return None
+
+
+def _parse_plan(model: CanonicalProposal) -> tuple[PlannedTask, ...] | None:
     lines = _plan_lines(model)
     if lines is None:
         return None
@@ -223,12 +248,19 @@ def dispatch_id(
         {
             "approval": approval_manifest_sha256(project_approval_manifest(model)),
             "proposal": paths.relative,
+            "change_id": _change_id(paths),
             "task_id": item.task_id,
             "task_digest": item.digest,
             "base": base,
         },
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
+
+
+def _change_id(paths: ProposalPaths) -> str | None:
+    if paths.workflow != IN_PLACE_WORKFLOW:
+        return None
+    return load_in_place_metadata(paths).change_id
 
 
 def describe_plan(
@@ -340,18 +372,35 @@ def _integration_base(
     return (found.stdout.decode("ascii").strip() or None) if found.returncode == 0 else None, merged
 
 
-def require_coordinator(paths: ProposalPaths) -> None:
+def require_coordinator(project_root: Path) -> None:
     """Keep every proposal write out of worker worktrees."""
 
     try:
-        branch = GitRepository(paths.project_root).current_ref() or ""
+        branch = GitRepository(project_root).current_ref() or ""
     except GitEvidenceError:
-        return
+        branch = _head_without_git(project_root)
     if branch.startswith(f"refs/heads/{WORKER_BRANCH_ROOT}/"):
         raise TransitionError(
             "PARALLEL_WORKER_WORKTREE", "use_coordinator_worktree",
             "Proposal progress is recorded only in the coordinator's worktree",
         )
+
+
+def _head_without_git(project_root: Path) -> str:
+    """Read the checked-out branch when Git itself cannot run."""
+
+    for directory in (project_root, *project_root.parents):
+        location = directory / ".git"
+        try:
+            if location.is_file():
+                target = location.read_text("utf-8").removeprefix("gitdir:").strip()
+                location = directory / target
+            if location.is_dir():
+                head = (location / "HEAD").read_text("utf-8").strip()
+                return head.removeprefix("ref:").strip()
+        except (OSError, UnicodeDecodeError):
+            return ""
+    return ""
 
 
 def _is_ancestor(repository: GitRepository, older: str, newer: str) -> bool:
@@ -408,10 +457,22 @@ def check_result(
                 "PARALLEL_DISPATCH_STALE", "redispatch_task",
                 "The result does not continue from the assigned base commit",
             )
+        merged = _is_ancestor(repository, result_commit, head)
+        # Integration merges from the common ancestor. Unless that is the
+        # assigned base, the merge changes files this comparison never shows.
+        if (
+            repository.text("rev-list", "--merges", f"{base_commit}..{result_commit}")
+            or not merged and repository.text(
+                "merge-base", "--all", head, result_commit
+            ) != base_commit
+        ):
+            raise TransitionError(
+                "PARALLEL_DISPATCH_STALE", "redispatch_task",
+                f"The result of {task_id} contains commits other than work on its assigned base",
+            )
         prefix = repository.relative(paths.project_root)
         prefix = "" if prefix == "." else prefix + "/"
         changed = [entry.path for entry in repository.diff(base_commit, result_commit)]
-        merged = _is_ancestor(repository, result_commit, head)
     except (GitEvidenceError, ValueError) as error:
         raise TransitionError(
             "PARALLEL_RESULT_UNAVAILABLE", "recheck_worker_result",

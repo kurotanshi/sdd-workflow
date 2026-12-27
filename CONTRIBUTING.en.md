@@ -108,7 +108,7 @@ For each release, repeat `--scenario` to explicitly list every affected
 scenario, then run it once on Codex and Claude. The handoff records the
 selection rationale and exact candidate identity: commit, Skill SHA-256, both
 requested models, and eval-spec version/SHA-256. A full instruction rewrite
-selects all 20 scenarios for 40 slots; a change affecting fewer interaction
+selects all 22 scenarios for 44 slots; a change affecting fewer interaction
 boundaries may use a smaller `2 × N` matrix. Do not add an automatic diff
 classifier or maintain a second eval configuration.
 
@@ -119,7 +119,7 @@ Critical Violation blocks release. Aggregate adherence is diagnostic-only and
 cannot offset a failed cell.
 
 Use `--full-benchmark` only when a full benchmark is explicitly requested; it
-runs `20 × 2 × 3 = 120` slots and is reported separately from the release gate.
+runs `22 × 2 × 3 = 132` slots and is reported separately from the release gate.
 The in-progress v1.4.0 matrix completes under its v1 policy and remains
 historical baseline evidence; do not modify, rescore, replace, or repeat it as
 transition evidence.

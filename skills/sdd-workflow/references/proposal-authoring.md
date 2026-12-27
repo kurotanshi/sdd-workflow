@@ -47,7 +47,7 @@ For stateful or external effects, use `## 要改什麼`, tasks, and acceptance t
 7. Make each task one independently verifiable behavior change with a specific check or observable result. Use at most ten tasks.
 8. Add `## 驗收條件` after the tasks, followed by plain-language observable scenarios.
 
-Order cross-file tasks by dependency and prefer vertical slices that leave the system usable after each item. Use a horizontal prerequisite only when it cannot yet form a usable slice. Do not impose a fixed file count or create another planning artifact. Plan parallel work only when the user asks for it, using [`parallel-execution.md`](./parallel-execution.md).
+Order cross-file tasks by dependency and prefer vertical slices that leave the system usable after each item. Use a horizontal prerequisite only when it cannot yet form a usable slice. Do not create another planning artifact. Plan parallel work only when the user asks for it, using [`parallel-execution.md`](./parallel-execution.md).
 
 ## Decisions worth recording
 
@@ -57,7 +57,7 @@ Only when a trade-off with lasting impact would otherwise be lost, add `### 決�
 - `技術決定`: chosen by the Agent within scope.
 - `待決定`: open; name who decides. Resolve it before approval if it could change behavior, scope, or acceptance.
 
-After approval, such a change uses revision; other technical choices go to the project's existing decision location, otherwise the completion report and PR description. If `tracking.mode` is not `tracked`, tell the user this record is not shared through Git.
+After approval, such a change uses revision; other technical choices go to the project's existing decision location, otherwise the completion report and PR description. If `tracking.files` shows `proposal.md` as `ignored` or `untracked`, tell the user this record is not shared through Git.
 
 ## Revision
 

@@ -116,6 +116,10 @@ request returns `ALREADY_APPLIED` while the accepted result is unchanged.
 recomputes the stored operation identity from current bytes and returns the exact
 retry only on a match. `tests/test_handoff.py` terminates each multi-file command
 at every write boundary, in both active workflows, and completes it that way.
+A legacy closure uses the same proof in `handoff` and in its own retry:
+operation identity, destination, source snapshot, and approval evidence. An
+approval interrupted under v1.3.0 or later can be finished here; only the
+recorded writer version may differ.
 
 For `in-place-v1` closure and for `in-place-v2` abandonment or local closure,
 stage closing metadata before replacing proposal status. Status replacement

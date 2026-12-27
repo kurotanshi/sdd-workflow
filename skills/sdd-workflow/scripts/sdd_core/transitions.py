@@ -11,6 +11,7 @@ from .active_metadata import UNAPPROVED, ActiveMetadata, parse_active_metadata, 
 from .approval import (
     APPROVAL_MODEL_VERSION,
     ApprovalDifference,
+    ApprovalManifestError,
     approval_manifest_sha256,
     compare_approval_manifests,
     parse_approval_manifest,
@@ -697,7 +698,7 @@ def _prepare_approval_targets(
     if metadata_path.is_file() and not establish_manifest:
         staged = metadata_path.read_bytes()
         if (
-            staged != new_metadata_bytes
+            not _same_managed_write(staged, new_metadata_bytes)
             and parse_active_metadata(staged).approval_state == UNAPPROVED
         ):
             # First approval of a managed draft; a staged manifest may only be
@@ -708,12 +709,14 @@ def _prepare_approval_targets(
     if not manifest_path.is_file() or not metadata_path.is_file():
         if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
             raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
-        if metadata_path.exists() and metadata_path.read_bytes() != new_metadata_bytes:
+        if metadata_path.exists() and not _same_managed_write(
+            metadata_path.read_bytes(), new_metadata_bytes
+        ):
             raise _metadata_mismatch("Staged metadata does not match this operation")
         return
     if (
         manifest_path.read_bytes() == new_manifest_bytes
-        and metadata_path.read_bytes() == new_metadata_bytes
+        and _same_managed_write(metadata_path.read_bytes(), new_metadata_bytes)
     ):
         return
     if establish_manifest:
@@ -737,6 +740,54 @@ def _prepare_approval_targets(
             "Draft managed fields differ from the authorized revision state",
             data={"differences": [item.to_dict() for item in drift]},
         )
+
+
+def _same_managed_write(staged: bytes, expected: bytes) -> bool:
+    """Compare managed facts; the writer version is diagnostic only."""
+
+    if staged == expected:
+        return True
+    values = [parse_active_metadata(item).to_dict() for item in (staged, expected)]
+    for value in values:
+        value.pop("writer")
+    return values[0] == values[1]
+
+
+def pending_revision_proven(
+    paths: ProposalPaths, model: CanonicalProposal, metadata: ActiveMetadata
+) -> bool:
+    """Whether an exact begin-revision retry would accept this staged record."""
+
+    revision = metadata.revision
+    if not isinstance(revision, dict):
+        return False
+    source = str(revision.get("source_snapshot"))
+    try:
+        _, manifest_path, _ = _require_machine_files(paths.directory)
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = parse_approval_manifest(manifest_bytes)
+        _require_manifest_identity(metadata, manifest_bytes)
+        proposal = paths.proposal.read_bytes()
+        if model.status == "draft":
+            proposal = replace_status(proposal, "draft", "approved")
+    except (TransitionError, ApprovalManifestError):
+        return False
+    differences = [
+        item.to_dict() for item in compare_approval_manifests(
+            manifest,
+            project_approval_manifest(
+                model, approval_model_version=manifest.approval_model_version
+            ),
+        )
+    ]
+    return (
+        build_snapshot(proposal, paths.tasks.read_bytes()).snapshot_digest == source
+        and _matching_revision(
+            metadata,
+            _revision_operation_id(source, metadata.manifest_sha256, differences),
+            source, "pending",
+        )
+    )
 
 
 def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:

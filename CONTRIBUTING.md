@@ -99,7 +99,7 @@ sdd-workflow/
 每次發版以重複的 `--scenario` 明確列出所有 affected scenarios，Codex 與
 Claude 各跑一次。Handoff 必須記錄選擇理由與 exact candidate identity：
 commit、Skill SHA-256、兩個 requested models、eval-spec version／SHA-256。
-全面 instruction 重構選全部 20 個 scenarios，因此是 40 slots；影響較少
+全面 instruction 重構選全部 22 個 scenarios，因此是 44 slots；影響較少
 互動邊界的變更可以使用較小的 `2 × N` matrix。不要加入自動 diff
 classifier，也不維護第二套 eval 設定。
 
@@ -110,7 +110,7 @@ mismatch 或任何 Critical Violation 都阻擋發版。Aggregate adherence 只�
 diagnostic，不能補救失敗格。
 
 只有明確要求 full benchmark 才使用 `--full-benchmark` 跑
-`20 × 2 × 3 = 120` slots，結果與 release gate 分開。正在執行的 v1.4.0
+`22 × 2 × 3 = 132` slots，結果與 release gate 分開。正在執行的 v1.4.0
 matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替換或另跑一份
 120-run 作過渡證據。
 
