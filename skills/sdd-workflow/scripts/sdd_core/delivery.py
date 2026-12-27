@@ -13,6 +13,7 @@ import json
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import cache
 from hashlib import sha256
 from typing import Any
 
@@ -209,7 +210,7 @@ def evaluate_delivery(
     delivery: dict[str, Any] = {
         "state": "pending", "target_ref": record["target_ref"], "integrated_commit": None,
         "integrated_on": None, "current_product": "unknown", "record_on_target": None,
-        "reasons": [], "remote_freshness": "not_verified",
+        "missing_on_target": [], "reasons": [], "remote_freshness": "not_verified",
     }
     candidate: dict[str, Any] = {"state": "unknown", "changed_paths": [], "changed_count": 0}
     snapshot_matches = snapshot is None or snapshot.to_dict() == record["source_snapshot"]
@@ -259,39 +260,63 @@ def _evaluate_target(
         reasons.append("base_commit_unavailable")
         return
     accepted = {item["path"]: TreeEntry(**item) for item in record["changes"]}
-    metadata_path = repository.relative(paths.directory / ".sdd/metadata.json")
     # A local-only proposal is judged by exact product content alone. Dropping a
     # record from Git after acceptance must not lower what was accepted.
     record_required = (
         record["record_tracked"] or not accepted or _record_tracked(repository, paths)
     )
 
-    def problem(commit: str) -> str | None:
-        return _record_problem(repository, paths, commit, metadata_path, metadata, record)
+    @cache
+    def record_state(commit: str) -> dict[str, str]:
+        return _record_state(repository, paths, commit, metadata, record)
+
+    @cache
+    def parts(commit: str) -> frozenset[str]:
+        """Accepted paths and record files that hold their accepted content."""
+
+        found = {
+            path for path, item in repository.entries(commit, accepted).items()
+            if item == accepted[path]
+        }
+        if record_required:
+            found |= {name for name, state in record_state(commit).items() if state == "match"}
+        return frozenset(found)
 
     # Product and record must hold in one target tree: found apart, the product
     # may already have been reverted before the proposal was copied.
     product_seen = record_seen = unaccepted = False
     integrated = None
     record_paths = [repository.relative(paths.directory / name) for name in ARTIFACT_NAMES]
-    watched = [*accepted, *record_paths] if record_required else accepted
-    # Whatever arrived with any part of the product or its record was either
-    # accepted or makes the integration unproven, in whatever order parts arrive,
-    # until the target has that file as it was before.
-    carried: dict[str, TreeEntry] = {}
+    watched = [*accepted, *record_paths] if record_required else [*accepted]
+    # An integrating commit is one that brings any accepted part to the target.
+    # Unaccepted files it also changes stay unresolved until the target has them
+    # as they were just before that commit.
+    brought: dict[str, set[str]] = {}
     for commit in repository.first_parent_commits(base, tip, watched):
-        parent = f"{commit}^1"
-        extra = [
-            item.path for item in _product_changes(repository, paths, parent, commit)
-            if item.path not in accepted and item.path not in carried
-        ]
+        if parts(commit) - parts(repository.commit(f"{commit}^1")):
+            extra = {
+                item.path for item in _product_changes(repository, paths, f"{commit}^1", commit)
+                if item.path not in accepted
+            }
+            if extra:
+                brought[commit] = extra
+    watched += [path for extra in brought.values() for path in extra]
+    unresolved: dict[str, TreeEntry] = {}
+    for commit in repository.first_parent_commits(base, tip, watched):
+        restored = {
+            path for path, item in repository.entries(commit, unresolved).items()
+            if item == unresolved[path]
+        } if unresolved else set()
+        for path in restored:
+            del unresolved[path]
+        extra = brought.get(commit, set()) - restored - set(unresolved)
         if extra:
-            carried.update(repository.entries(parent, extra))
-        recorded = record_required and problem(commit) is None
+            unresolved.update(repository.entries(f"{commit}^1", extra))
+        recorded = record_required and _record_problem(record_state(commit)) is None
         record_seen = record_seen or recorded
-        if not (repository.entries(commit, accepted) == accepted if accepted else recorded):
+        if not (accepted.keys() <= parts(commit) if accepted else recorded):
             continue
-        if carried and repository.entries(commit, carried) != carried:
+        if unresolved:
             unaccepted = True
             continue
         product_seen = True
@@ -300,12 +325,16 @@ def _evaluate_target(
             break
     if record_required:
         delivery["record_on_target"] = record_seen
-        at_tip = problem(tip)
+        at_tip = _record_problem(record_state(tip))
         if not record_seen:
             reasons.append(
                 at_tip if at_tip == "approval_evidence_missing_on_target"
                 else "acceptance_record_missing_on_target"
             )
+            delivery["missing_on_target"] = [
+                f"{paths.relative}/{name}"
+                for name, state in record_state(tip).items() if state == "missing"
+            ]
         elif at_tip == "acceptance_record_conflict":
             # Later removal does not undo the historical fact; contradiction does.
             reasons.append(at_tip)
@@ -330,47 +359,58 @@ def _record_tracked(repository: GitRepository, paths: ProposalPaths) -> bool:
     ))
 
 
-def _record_problem(
+def _record_state(
     repository: GitRepository,
     paths: ProposalPaths,
     commit: str,
-    metadata_path: str,
     metadata: ActiveMetadata,
     record: dict[str, Any],
-) -> str | None:
-    """Name what one target commit lacks to prove the acceptance by itself."""
+) -> dict[str, str]:
+    """Compare each proposal file of one target commit with the acceptance."""
 
-    raw = repository.blob(commit, metadata_path)
-    if raw is None:
-        return "acceptance_record_missing_on_target"
-    proposal = repository.blob(commit, repository.relative(paths.proposal))
-    tasks = repository.blob(commit, repository.relative(paths.tasks))
-    manifest = repository.blob(
-        commit, repository.relative(paths.directory / ".sdd/approval-manifest.json")
-    )
+    snapshot = record["source_snapshot"]
+    expected = {
+        "proposal.md": lambda raw: sha256(raw).hexdigest() == snapshot["proposal_sha256"],
+        "tasks.md": lambda raw: sha256(raw).hexdigest() == snapshot["tasks_sha256"],
+        ".sdd/approval-manifest.json":
+            lambda raw: approval_manifest_sha256(raw) == metadata.manifest_sha256,
+    }
+    states = {}
+    for name in ARTIFACT_NAMES:
+        raw = repository.blob(commit, repository.relative(paths.directory / name))
+        if raw is None:
+            states[name] = "missing"
+        elif name in expected:
+            states[name] = "match" if expected[name](raw) else "conflict"
+        else:
+            states[name] = _metadata_state(raw, metadata, record)
+    return states
+
+
+def _metadata_state(raw: bytes, metadata: ActiveMetadata, record: dict[str, Any]) -> str:
     try:
         stored = parse_active_metadata(raw)
     except ValueError:
-        return "acceptance_record_conflict"
-    if (
-        stored.change_id == metadata.change_id and stored.acceptance is None
-        and all(item["acceptance_id"] != record["acceptance_id"]
-                for item in stored.acceptance_history)
-    ):
-        # An earlier version of the same record, for example after a full revert.
+        return "conflict"
+    if stored.change_id == metadata.change_id:
+        if stored.acceptance == record:
+            return "match"
+        if stored.acceptance is None and all(
+            item["acceptance_id"] != record["acceptance_id"] for item in stored.acceptance_history
+        ):
+            # An earlier version of the same record, for example after a full revert.
+            return "older"
+    return "conflict"
+
+
+def _record_problem(states: dict[str, str]) -> str | None:
+    """Name what one target commit lacks to prove the acceptance by itself."""
+
+    if states[".sdd/metadata.json"] in {"missing", "older"}:
         return "acceptance_record_missing_on_target"
-    snapshot = record["source_snapshot"]
-    if (
-        stored.change_id != metadata.change_id or stored.acceptance != record
-        or manifest is not None
-        and approval_manifest_sha256(manifest) != metadata.manifest_sha256
-        or proposal is not None and sha256(proposal).hexdigest() != snapshot["proposal_sha256"]
-        or tasks is not None and sha256(tasks).hexdigest() != snapshot["tasks_sha256"]
-    ):
+    if "conflict" in states.values():
         return "acceptance_record_conflict"
-    if proposal is None or tasks is None or manifest is None:
-        return "approval_evidence_missing_on_target"
-    return None
+    return "approval_evidence_missing_on_target" if "missing" in states.values() else None
 
 
 def validate_acceptance(value: object) -> dict[str, Any]:

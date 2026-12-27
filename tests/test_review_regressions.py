@@ -190,11 +190,38 @@ class DeliveryRegressions(DeliveryCase):
                     self.assertEqual(self.change()["delivery"]["reasons"],
                                      ["unaccepted_changes_in_integration"])
         self.git("rm", "-q", "extra.txt")
-        self.git("rm", "-q", files[-1])
-        self.commit("remove both")
-        self.git("checkout", "feature", "--", files[-1])
         self.commit("only accepted files remain")
         self.assertEqual(self.change()["state"], "completed")
+
+    def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
+        def write(message: str, **files: str) -> None:
+            for name, text in files.items():
+                (self.root / f"{name}.txt").write_text(text)
+            self.commit(message)
+
+        for overwritten in (False, True):
+            with self.subTest(overwritten=overwritten):
+                self.setUp()
+                self.accepted()
+                self.git("switch", "main")
+                if overwritten:
+                    self.git("checkout", "feature", "--", "app.txt")
+                write("mixed", other="v2", **({} if overwritten else {"app": "temporary\n"}))
+                if overwritten:
+                    write("restore", other="base\n")
+                    write("independent", other="v3")
+                    self.git("switch", "feature")
+                    self.git("merge", "--no-edit", "main")
+                    write("regenerated", other="base\n")
+                    self.merge("merge")
+                else:
+                    write("restore", app="base\n")
+                    self.merge("merge")
+                change = self.change()
+                self.assertEqual((change["state"], change["delivery"]["reasons"]), (
+                    ("accepted", ["unaccepted_changes_in_integration"]) if overwritten
+                    else ("completed", [])
+                ))
 
     def test_full_revert_keeps_the_completed_history(self) -> None:
         self.repository()

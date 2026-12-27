@@ -211,7 +211,7 @@ fields to each readable candidate.
 | `tracking` | Per-artifact Git tracking evidence and the aggregate `mode`: `tracked`, `ignored`, `untracked`, `tracked_but_ignored`, `mixed`, or `unknown`. Tracked does not mean pushed. |
 | `runtime` | Package-local consistency and required capabilities. `loaded_skill` is always `unknown`: a CLI cannot prove which Skill the host loaded. |
 | `acceptance` | Present while accepted: identity, summary, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
-| `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, and `current_product` |
+| `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, `missing_on_target` (proposal files the target lacks), and `current_product` |
 | `last_withdrawn_acceptance` | Latest withdrawn ID and reason, or null |
 
 `status` warns `ACCEPTANCE_CANDIDATE_CHANGED` when accepted evidence no longer
@@ -221,9 +221,9 @@ covers the current result.
 
 Completion is derived on every read and never written. It requires a commit on
 the target's first-parent history whose content equals every accepted path,
-mode, and blob. A file that arrived in the same commit as any part of the product
-or its record, but was not accepted, blocks completion while it remains on the
-target. When the metadata
+mode, and blob. A commit that brings any accepted path or record file to the
+target must not change other files: such a change blocks completion until the
+target has that file as it was just before that commit. When the metadata
 file was tracked at acceptance, that same commit must also carry the acceptance
 record, the approval manifest, and the proposal snapshot; untracking a file
 later does not waive this, and removing one from the target after the
