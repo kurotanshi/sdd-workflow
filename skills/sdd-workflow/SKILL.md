@@ -30,7 +30,7 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 - `開始實作`: approve a draft, verify `approved`, then implement tasks.
 - `實作`: continue an approved proposal only.
 - `交接 [short-name]`: stop writing, run `handoff`, and report its evidence. Do not create a handoff file.
-- `接手 [short-name]`, or continuing work this conversation did not start: follow Takeover before any write, then act as `實作`.
+- `接手 [short-name]`, or resuming work partly done outside this conversation: follow Takeover before any write, then act as `實作`.
 - `歸檔`: record acceptance or close, by workflow, only after user acceptance and reliable full completion. An explicit reply accepting the pending SDD acceptance request also selects this phase.
 - `放棄 [short-name]` or `取消提案`: run abandonment preflight and stop.
 - `確認放棄 <short-name>`: abandon only after matching successful preflight evidence in this conversation.
@@ -59,17 +59,13 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json withdraw-accepta
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json doctor
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json rebuild-index [--directory <name> --summary <single-line>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-proposal-format <short-name> [--type <type> --scope <text> --acceptance <text>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json repair-archive-record <directory-name> [--terminal-status <status> --summary <single-line> --expected-proposal-sha256 <digest> --expected-tasks-sha256 <digest>]
 ```
 
-Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
+Diagnosis and repair commands are in the recovery reference. Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
 
 `status` is authoritative for ordered tasks, completion, acceptance, compatibility, and snapshot. `validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
 
-Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If a response is lost, retry once with identical inputs to obtain `ALREADY_APPLIED` evidence.
+Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If a response is lost, run `handoff`: it shows whether that write committed or must resume.
 
 ## 提案
 
@@ -106,7 +102,7 @@ Stop implementation and run `status`. If `data.change.state` is `accepted`, call
 
 ## Takeover
 
-Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. Never reset, stash, discard, or commit uncommitted changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
+Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
 
 ## Abandonment
 
@@ -118,7 +114,7 @@ Confirmation is valid only when both 64-character hashes from that successful pr
 
 Run `status`; require at least one task, reliable counts, all tasks complete, and explicit user acceptance. Then follow `data.change.workflow`:
 
-- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR when commits are authorized. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, report `data.change.delivery.reasons` in plain language. Never write, move, or open another PR to finish.
+- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR when commits are authorized; choosing PR delivery does not authorize one. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, report `data.change.delivery.reasons` in plain language. Never write, move, or open another PR to finish.
 - `in-place-v2` with no PR at all: only after the user explicitly confirms closing locally, call `archive --local-closure`. Being offline or lacking evidence is not that confirmation.
 - `in-place-v1`: `archive` closes in place before PR merge; include tracked evidence in the same PR.
 - `legacy`: `archive` moves the directory and updates INDEX.

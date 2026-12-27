@@ -82,7 +82,9 @@ class GitRepository:
 
     def diff(self, before: str, after: str) -> tuple[TreeEntry, ...]:
         fields = self.raw(
-            "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", before, after
+            "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
+            # Project settings may hide submodule changes from display, never from evidence.
+            "--ignore-submodules=none", before, after
         ).split(b"\0")
         entries = []
         for header, path in zip(fields[0::2], fields[1::2]):
@@ -126,20 +128,41 @@ class GitRepository:
             raise GitEvidenceError("target history is unavailable")
         return tuple(_decode(result.stdout).split())
 
-    def worktree_changes(self, pathspecs: Iterable[str] = ()) -> tuple[tuple[str, str], ...]:
+    def history_blobs(self, commit: str, paths: Iterable[str]) -> set[str]:
+        """Every object these paths ever pointed to in the history of a commit."""
+
+        listing = self.raw(
+            "--literal-pathspecs", "rev-list", "--objects", "--full-history", commit,
+            "--", *[str(self.top / item) for item in paths],
+        ).decode("utf-8", "surrogateescape")
+        return {row.split(" ", 1)[0] for row in listing.splitlines()}
+
+    def branch_was_at(self, commit: str) -> bool:
+        """Whether the current branch itself once pointed to a commit, per its reflog."""
+
+        branch = self.current_ref()
+        if branch is None:
+            return False
+        log = self.run("log", "--walk-reflogs", "--format=%H", branch, "--")
+        return log.returncode == 0 and commit.encode("ascii") in log.stdout.split()
+
+    def worktree_changes(
+        self, pathspecs: Iterable[str] = (), *, errors: str = "strict"
+    ) -> tuple[tuple[str, str], ...]:
         output = self.raw(
             "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames",
-            "--untracked-files=all", "--", *[str(self.top / item) for item in pathspecs],
+            "--untracked-files=all", "--ignore-submodules=none",
+            "--", *[str(self.top / item) for item in pathspecs],
         )
         return tuple(
-            (_decode(record[:2]), _decode(record[3:]))
+            (_decode(record[:2]), _decode(record[3:], errors))
             for record in output.split(b"\0") if record
         )
 
 
-def _decode(value: bytes) -> str:
+def _decode(value: bytes, errors: str = "strict") -> str:
     try:
-        return value.decode("utf-8", errors="strict")
+        return value.decode("utf-8", errors=errors)
     except UnicodeDecodeError as error:
         raise GitEvidenceError("Git paths must be valid UTF-8") from error
 

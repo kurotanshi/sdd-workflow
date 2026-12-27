@@ -171,7 +171,7 @@ def _probe(runtime: Path, *, interpreter: str) -> dict[str, Any]:
     return envelope
 
 
-def _validate_handshake(
+def validate_handshake(
     envelope: dict[str, Any],
     identity: dict[str, Any],
 ) -> dict[str, Any]:
@@ -223,7 +223,7 @@ def discover_runtime(
         source = "explicit"
     installed, resolved = _resolve_candidates(candidates)
     envelope = _probe(resolved, interpreter=interpreter)
-    handshake = _validate_handshake(envelope, identity)
+    handshake = validate_handshake(envelope, identity)
     return {
         "discovery_version": DISCOVERY_VERSION,
         "source": source,

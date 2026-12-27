@@ -6,7 +6,7 @@
   "compatible_engine_generation": "1.4",
   "minimum_schema_version": 1,
   "maximum_schema_version": 2,
-  "skill_sha256": "bf14d369a92ec92a4c32febc85fd7fafe0072e03deaceb0d11f0b60489085a1a",
+  "skill_sha256": "8bc3bfd3c6360308cb2fa75cd0fbca5fc2bff6984d2e0066cd4b8990e9078384",
   "required_capabilities": [
     "acceptance-v1",
     "approval-manifest-v1",

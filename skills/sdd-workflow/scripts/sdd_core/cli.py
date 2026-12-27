@@ -20,7 +20,7 @@ from .discovery import (
     discover_project_root,
     resolve_proposal_paths,
 )
-from .model import ParseOutcome
+from .model import CanonicalProposal, ParseOutcome
 from .parser_v1 import (
     SUPPORTED_SCHEMA_VERSIONS,
     parse_with_schema,
@@ -42,12 +42,16 @@ from .creation import create_change, require_unique_identity
 from .delivery import accept_change, withdraw_acceptance
 from .git_state import inspect_tracking
 from .handoff import (
+    archived_change,
     fingerprint,
     inspect_operation,
     inspect_worktree,
     next_step,
     other_worktrees,
     portability,
+    approval_elsewhere,
+    progress_elsewhere,
+    upstream_progress,
 )
 from .transitions import (
     TransitionError,
@@ -82,6 +86,7 @@ from .terminal_transitions import (
     find_committed_terminal_retry,
     resume_staged_terminal_transition,
     validate_abandon,
+    staged_summary,
     validate_archive, fixed_record,
 )
 from .version import ENGINE_VERSION
@@ -290,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
         summary = terminal.add_mutually_exclusive_group(required=True)
         summary.add_argument("--summary")
         summary.add_argument("--summary-file")
+        summary.add_argument("--staged-summary", action="store_true")
         terminal.add_argument("--dry-run", action="store_true")
         if terminal_command == "archive":
             terminal.add_argument("--local-closure", action="store_true")
@@ -308,6 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
     handoff = commands.add_parser("handoff")
     handoff.add_argument("short_name")
     handoff.add_argument("--expected-fingerprint")
+    handoff.add_argument("--use-this-worktree", action="store_true")
     return parser
 
 
@@ -418,11 +425,19 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         # A first proposal may create sdd/, but only under an explicit root.
         first = (Path.cwd() if cwd is None else Path(cwd)) / namespace.root
         if first.is_dir() and not (first / "sdd").exists():
-            _require_runtime_support(IN_PLACE_WORKFLOW)
+            _require_runtime_support()
             return _creation_result(first.resolve(), namespace.short_name)
-    root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    try:
+        root = discover_project_root(explicit_root=namespace.root, cwd=cwd)
+    except ProjectDiscoveryError as error:
+        start = (Path.cwd() if cwd is None else Path(cwd)) / (namespace.root or ".")
+        if namespace.command != "handoff" or not start.is_dir():
+            raise
+        # A linked worktree may lack sdd/ while another one holds the proposal.
+        return _handoff_not_found(namespace.short_name, error, start.resolve())
+    if _writes(namespace):
+        _require_runtime_support()
     if namespace.command == "create":
-        _require_runtime_support(IN_PLACE_WORKFLOW)
         return _creation_result(root.path, namespace.short_name)
     if namespace.command in _PROPOSAL_MUTATIONS:
         _guard_mutation(root.path, namespace)
@@ -431,7 +446,7 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
         parsed = _parse_paths(paths)
         return _status_result(paths, parsed)
     if namespace.command == "handoff":
-        return _handoff_result(root.path, namespace.short_name, namespace.expected_fingerprint)
+        return _handoff_result(root.path, namespace)
     if namespace.command == "validate" and not namespace.validate_all:
         parsed = _parse_one(root.path, namespace.short_name)
         outcome = parsed.outcome
@@ -521,8 +536,8 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
             exit_code=1 if errors else 0,
         )
     if namespace.command == "abandon-preflight":
-        parsed = _parse_one(root.path, namespace.short_name)
-        return _preflight_result(namespace.short_name, parsed)
+        paths = resolve_proposal_paths(root.path, namespace.short_name)
+        return _preflight_result(paths, _parse_paths(paths))
     if namespace.command == "repair-proposal-format":
         paths = resolve_proposal_paths(root.path, namespace.short_name)
         supplement = RecoverySupplement(
@@ -973,116 +988,12 @@ def execute(namespace: argparse.Namespace, *, cwd: str | Path | None) -> Command
                 f"Acceptance withdrawal does not apply to {paths.workflow} proposals",
             )
         withdrawn = withdraw_acceptance(
-            paths, parsed.outcome.model, load_in_place_metadata(paths), parsed.snapshot,
+            paths, parsed.outcome.model, load_in_place_metadata(paths),
             namespace.expected_acceptance, reason,
         )
         return _acceptance_result("withdraw-acceptance", paths, withdrawn)
-    if namespace.command == "archive":
-        summary = read_summary(inline=namespace.summary, file_path=namespace.summary_file)
-        retry = find_committed_terminal_retry(
-            root.path,
-            namespace.short_name,
-            "archive",
-            namespace.expected_snapshot,
-            summary,
-        )
-        if retry is not None:
-            return _terminal_commit_result("archive", namespace.short_name, retry)
-        paths = resolve_proposal_paths(root.path, namespace.short_name)
-        parsed = _parse_paths(paths)
-        if paths.in_place and namespace.dry_run:
-            fixed_record(paths)
-        staged = resume_staged_terminal_transition(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            "archive",
-            namespace.expected_snapshot,
-            summary,
-        ) if parsed.outcome.model is not None else None
-        if staged is not None:
-            return _terminal_commit_result("archive", namespace.short_name, staged)
-        base = _mutation_outcome_result("archive", namespace.short_name, parsed.outcome)
-        if not base.ok or parsed.outcome.model is None:
-            return base
-        validation = validate_archive(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            namespace.expected_snapshot,
-            summary,
-        )
-        if namespace.dry_run:
-            return CommandResult(
-                command="archive",
-                data={
-                    "short_name": namespace.short_name,
-                    "dry_run": True,
-                    "would_change": True,
-                    "before_snapshot": validation.before_snapshot.to_dict(),
-                    "after_snapshot": None,
-                    "predicted_changes": list(validation.predicted_changes()),
-                    "destination": validation.destination.as_posix(),
-                },
-            )
-        return _terminal_commit_result(
-            "archive",
-            namespace.short_name,
-            commit_terminal_transition(paths, parsed.outcome.model, validation),
-        )
-    if namespace.command == "abandon":
-        summary = read_summary(inline=namespace.summary, file_path=namespace.summary_file)
-        retry = find_committed_terminal_retry(
-            root.path,
-            namespace.short_name,
-            "abandon",
-            namespace.expected_snapshot,
-            summary,
-        )
-        if retry is not None:
-            return _terminal_commit_result("abandon", namespace.short_name, retry)
-        paths = resolve_proposal_paths(root.path, namespace.short_name)
-        parsed = _parse_paths(paths)
-        if paths.in_place and namespace.dry_run:
-            fixed_record(paths)
-        staged = resume_staged_terminal_transition(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            "abandon",
-            namespace.expected_snapshot,
-            summary,
-        ) if parsed.outcome.model is not None else None
-        if staged is not None:
-            return _terminal_commit_result("abandon", namespace.short_name, staged)
-        base = _mutation_outcome_result("abandon", namespace.short_name, parsed.outcome)
-        if not base.ok or parsed.outcome.model is None:
-            return base
-        validation = validate_abandon(
-            paths,
-            parsed.outcome.model,
-            parsed.snapshot,
-            namespace.expected_snapshot,
-            summary,
-        )
-        if namespace.dry_run:
-            return CommandResult(
-                command="abandon",
-                data={
-                    "short_name": namespace.short_name,
-                    "dry_run": True,
-                    "would_change": True,
-                    "before_snapshot": validation.before_snapshot.to_dict(),
-                    "after_snapshot": None,
-                    "predicted_changes": list(validation.predicted_changes()),
-                    "destination": validation.destination.as_posix(),
-                },
-            )
-        return _terminal_commit_result(
-            "abandon",
-            namespace.short_name,
-            commit_terminal_transition(paths, parsed.outcome.model, validation),
-        )
+    if namespace.command in {"archive", "abandon"}:
+        return _terminal_result(root.path, namespace)
     return _error_result(
         namespace.command,
         "ERROR_COMMAND_NOT_READY",
@@ -1096,6 +1007,23 @@ _PROPOSAL_MUTATIONS = frozenset({
     "approve", "begin-revision", "complete-task", "repair-proposal-format",
     "accept", "withdraw-acceptance", "archive", "abandon",
 })
+_ARCHIVE_MUTATIONS = frozenset({"rebuild-index", "repair-archive-record"})
+
+
+def _writes(namespace: argparse.Namespace) -> bool:
+    """Whether this invocation may change files, not only its command name."""
+
+    if namespace.command == "repair-proposal-format":
+        return bool(namespace.apply or namespace.restore_operation)
+    if namespace.command == "repair-archive-record":
+        return bool(
+            namespace.restore_operation or namespace.terminal_status
+            or namespace.expected_proposal_sha256
+        )
+    return (
+        namespace.command in _PROPOSAL_MUTATIONS | _ARCHIVE_MUTATIONS | {"create"}
+        and not getattr(namespace, "dry_run", False)
+    )
 
 
 def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
@@ -1116,7 +1044,6 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
         if not terminal and fixed_record(paths):
             raise _closed_error()
         return
-    _require_runtime_support(paths.workflow)
     metadata = load_in_place_metadata(paths)
     require_unique_identity(paths, metadata.change_id or "")
     if namespace.command == "archive" and not local_closure:
@@ -1128,6 +1055,19 @@ def _guard_mutation(project_root: Path, namespace: argparse.Namespace) -> None:
     # Exact terminal retries stay available to archive and abandon.
     if not terminal and fixed_record(paths):
         raise _closed_error()
+
+
+def _terminal_summary(project_root: Path, namespace: argparse.Namespace) -> str | None:
+    if namespace.staged_summary:
+        try:
+            paths = resolve_proposal_paths(project_root, namespace.short_name)
+        except ProposalPathError as error:
+            if error.code != "ERROR_PROPOSAL_NOT_FOUND":
+                raise
+            # The directory may already have moved; its archive record then decides.
+            return None
+        return staged_summary(paths)
+    return read_summary(inline=namespace.summary, file_path=namespace.summary_file)
 
 
 def _closed_error() -> TransitionError:
@@ -1150,15 +1090,12 @@ def _runtime_support(workflow: str) -> dict[str, Any]:
     }
 
 
-def _require_runtime_support(workflow: str) -> None:
+def _require_runtime_support() -> None:
+    """Apply the same package rules as discovery before any workflow write."""
+
     findings = diagnose_runtime_package()
     if findings:
         raise TransitionError(findings[0].code, findings[0].action, findings[0].message)
-    if not _runtime_support(workflow)["supported"]:
-        raise TransitionError(
-            "RUNTIME_CAPABILITY_MISSING", "install_compatible_runtime",
-            f"This runtime cannot safely modify {workflow} proposals",
-        )
 
 
 def _scan_issues(diagnostics: Any) -> tuple[list[CliIssue], list[CliIssue]]:
@@ -1227,6 +1164,7 @@ def _change_data(record: ChangeRecord) -> dict[str, Any]:
         if metadata.acceptance is not None and record.delivery is not None:
             value["acceptance"] = {
                 "acceptance_id": metadata.acceptance["acceptance_id"],
+                "summary": metadata.acceptance["summary"],
                 "accepted_at": metadata.acceptance["accepted_at"],
                 "head_commit": metadata.acceptance["head_commit"],
                 "candidate": record.delivery["candidate"],
@@ -1375,11 +1313,7 @@ def _status_result(paths: ProposalPaths, parsed: ParsedProposal) -> CommandResul
         snapshot=parsed.snapshot,
     )
     model = parsed.outcome.model
-    record = describe_change(
-        paths,
-        snapshot=parsed.snapshot,
-        status=model.status if model is not None else None,
-    )
+    record = describe_change(paths)
     base.data["change"] = _change_data(record)
     if paths.in_place:
         base.data.update(workflow=paths.workflow, path=paths.relative)
@@ -1486,19 +1420,73 @@ _STAGED_WRITE_CODES = frozenset({
 })
 
 
-def _handoff_result(
-    project_root: Path, short_name: str, expected_fingerprint: str | None
+def _handoff_not_found(
+    short_name: str, error: ProposalPathError | ProjectDiscoveryError, project_root: Path
 ) -> CommandResult:
+    """Look for a closure that already moved, then for other worktrees."""
+
+    data: dict[str, Any] = {
+        "short_name": short_name, "next_step": "stop",
+        "other_worktrees": other_worktrees(project_root, short_name),
+    }
+    if error.code == "ERROR_PROPOSAL_NOT_FOUND":
+        record, archived, stale = archived_change(project_root, short_name)
+        data["archived_paths"] = archived
+        if record is not None:
+            data.update(
+                path=archived[0], workflow="legacy", state=record.terminal_status,
+                summary=record.summary, closed_on=record.archive_date,
+                next_step="rebuild_index" if stale else "none",
+            )
+            return CommandResult(command="handoff", data=data, warnings=(CliIssue(
+                "ERROR_INDEX_STALE", "rebuild_index",
+                "The closure is committed but the derived INDEX is stale", "warning",
+            ),) if stale else ())
+    return _error_result(
+        "handoff", error.code, error.action, error.message, exit_code=1, data=data
+    )
+
+
+def _handoff_write_blocker(
+    paths: ProposalPaths, outcome: ParseOutcome, state: str, operation: dict[str, Any] | None
+) -> CliIssue | None:
+    """Name what the next managed write would refuse, before suggesting it."""
+
+    if operation is not None and operation["state"] == "staged":
+        return None
+    if state in {"completed", "abandoned"}:
+        return None
+    if outcome.mutation_block_code is not None:
+        code = outcome.mutation_block_code
+        return CliIssue(
+            code, _ACTION_BY_CODE[code],
+            "This proposal is readable but does not support managed changes", "error",
+        )
+    if outcome.model is not None and outcome.model.status in {"completed", "abandoned"}:
+        return CliIssue(
+            "AMBIGUOUS_STATE", "inspect_archive_state",
+            "A terminal status remains in the active location without matching evidence", "error",
+        )
+    machine = paths.directory / ".sdd"
+    if state == "approved" and not any(
+        (machine / name).is_file() for name in ("approval-manifest.json", "metadata.json")
+    ):
+        return CliIssue(
+            "ERROR_APPROVAL_MANIFEST_REQUIRED", "establish_approval_manifest",
+            "Approved proposal has no machine approval baseline", "error",
+        )
+    return None
+
+
+def _handoff_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
     """Rebuild takeover evidence; never writes and never trusts a prior summary."""
 
-    elsewhere = other_worktrees(project_root, short_name)
+    short_name, expected_fingerprint = namespace.short_name, namespace.expected_fingerprint
     try:
         paths = resolve_proposal_paths(project_root, short_name)
     except ProposalPathError as error:
-        return _error_result(
-            "handoff", error.code, error.action, error.message, exit_code=1,
-            data={"short_name": short_name, "next_step": "stop", "other_worktrees": elsewhere},
-        )
+        return _handoff_not_found(short_name, error, project_root)
+    elsewhere = other_worktrees(project_root, short_name)
     parsed = _parse_paths(paths)
     model = parsed.outcome.model
     try:
@@ -1518,6 +1506,7 @@ def _handoff_result(
             "OPERATION_STAGED", "resume_operation",
             f"An interrupted {operation['kind']} was recorded but not committed", "warning",
         ))
+    source_status = operation.pop("source_status", None) if operation is not None else None
     worktree = inspect_worktree(paths)
     tracking = inspect_tracking(paths)
     blockers = [
@@ -1529,11 +1518,20 @@ def _handoff_result(
             "GIT_CONFLICT_UNRESOLVED", "resolve_git_conflict",
             "Unmerged paths: " + ", ".join(worktree["conflicted"]), "error",
         ))
-    missing = sorted({
-        *(f"{paths.relative}/{name}" for name in tracking["missing_locally"]),
-        *worktree["absent_and_ignored"],
-    })
-    if missing and (tracking["missing_locally"] or (model and model.status == "approved")):
+    if worktree["git"] == "unreadable":
+        blockers.append(CliIssue(
+            "GIT_EVIDENCE_UNREADABLE", "inspect_git_repository",
+            "Git is present but could not report conflicts or local changes", "error",
+        ))
+    if upstream_progress(paths, worktree):
+        blockers.append(CliIssue(
+            "HANDOFF_UPSTREAM_PROGRESS", "review_upstream_progress",
+            "The last fetched upstream has proposal progress that is missing here", "error",
+        ))
+    lost = {f"{paths.relative}/{name}" for name in tracking["missing_locally"]}
+    lost.update(worktree["absent_in_head"])
+    missing = sorted(lost | set(worktree["absent_and_ignored"]))
+    if missing and (lost or (model and model.status == "approved")):
         blockers.append(CliIssue(
             "HANDOFF_EVIDENCE_MISSING", "transfer_proposal_evidence",
             "Proposal evidence is not available in this worktree: " + ", ".join(missing), "error",
@@ -1544,6 +1542,34 @@ def _handoff_result(
         except (TransitionError, ActiveMetadataError) as error:
             if error.code not in {item.code for item in errors}:
                 blockers.append(CliIssue(error.code, error.action, error.message, "error"))
+    state = str(
+        source_status or (data.get("change") or {}).get("state") or data.get("status") or "unknown"
+    )
+    if state not in {"completed", "abandoned"} and model is not None:
+        change_id = (data.get("change") or {}).get("change_id")
+        ahead = progress_elsewhere(paths, elsewhere, change_id)
+        if ahead:
+            blockers.append(CliIssue(
+                "HANDOFF_PROGRESS_ELSEWHERE", "select_proposal_worktree",
+                "Another worktree completed tasks that are open here: " + ", ".join(ahead),
+                "error",
+            ))
+        diverged = approval_elsewhere(paths, elsewhere, change_id)
+        for item in elsewhere:
+            item.update(next((
+                {"approval": other} for other in diverged if other["path"] == item["path"]
+            ), {}))
+        if diverged:
+            issue = CliIssue(
+                "HANDOFF_APPROVAL_DIVERGED", "select_proposal_worktree",
+                "The same change has another approved scope or an open revision in: "
+                + ", ".join(f"{item['path']} ({item['branch']})" for item in diverged),
+                "warning" if namespace.use_this_worktree else "error",
+            )
+            (warnings if namespace.use_this_worktree else blockers).append(issue)
+    if not blockers and not errors:
+        blocked = _handoff_write_blocker(paths, parsed.outcome, state, operation)
+        blockers.extend([blocked] if blocked is not None else [])
     errors = [*blockers, *errors]
     current = fingerprint(paths, worktree)
     summary_state = "not_provided"
@@ -1554,9 +1580,15 @@ def _handoff_result(
                 "HANDOFF_SUMMARY_STALE", "use_current_evidence",
                 "The project changed after that summary; use this result instead", "warning",
             ))
+        elif worktree["git"] != "available":
+            summary_state = "proposal_only"
+            warnings.append(CliIssue(
+                "HANDOFF_PRODUCT_UNVERIFIED", "review_product_changes",
+                "Only the proposal still matches that summary; without Git, later product "
+                "changes cannot be detected", "warning",
+            ))
     tasks = data.get("tasks") or []
     change = data.get("change") or {}
-    state = str(change.get("state") or data.get("status") or "unknown")
     pending = [item for item in tasks if not item["completed"]]
     handshake = runtime_handshake()
     return CommandResult(
@@ -1567,7 +1599,7 @@ def _handoff_result(
             "workflow": paths.workflow,
             "state": state,
             "change": change or None,
-            "snapshot": parsed.snapshot.to_dict(),
+            "snapshot": parsed.snapshot.to_dict() if parsed.snapshot is not None else None,
             "completed_count": len(tasks) - len(pending),
             "task_count": len(tasks),
             "next_task": pending[0] if pending else None,
@@ -1580,7 +1612,10 @@ def _handoff_result(
                     item.code == "ACCEPTANCE_CANDIDATE_CHANGED" for item in warnings
                 ),
             ),
-            "worktree": {key: value for key, value in worktree.items() if key != "entries"},
+            "worktree": {
+                key: value for key, value in worktree.items()
+                if key not in {"entries", "absent_in_head"}
+            },
             "other_worktrees": elsewhere,
             "portability": portability(tracking, worktree),
             "missing_evidence": missing,
@@ -1630,7 +1665,27 @@ def _issue_from_diagnostic(diagnostic: Diagnostic) -> CliIssue:
     )
 
 
-def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
+def _abandonment_blocker(record: ChangeRecord) -> CliIssue | None:
+    """A decision the user cannot make by confirming abandonment."""
+
+    if record.state == "accepted":
+        return CliIssue(
+            "ERROR_ACCEPTANCE_ACTIVE", "withdraw_acceptance",
+            "Withdraw the current acceptance before abandoning this change", "error",
+        )
+    if record.closed:
+        return CliIssue(
+            "ERROR_INVALID_SOURCE_STATE", "create_or_select_proposal",
+            f"This change is already {record.state}; it cannot be abandoned", "error",
+        )
+    return None
+
+
+def _preflight_result(
+    paths: ProposalPaths, parsed: ParsedProposal
+) -> CommandResult:
+    short_name = paths.directory.name
+    record = describe_change(paths)
     base = _outcome_result(
         "abandon-preflight",
         short_name,
@@ -1663,6 +1718,10 @@ def _preflight_result(short_name: str, parsed: ParsedProposal) -> CommandResult:
     data["completed_tasks"] = [
         task["text"] for task in data.get("tasks", []) if task["completed"]
     ]
+    data["change"] = record.identity()
+    blocker = _abandonment_blocker(record)
+    if blocker is not None:
+        errors.append(blocker)
     return CommandResult(
         command="abandon-preflight",
         data=data,
@@ -1686,6 +1745,49 @@ def _error_result(
         data={} if data is None else data,
         errors=(CliIssue(code, action, message, "error"),),
         exit_code=exit_code,
+    )
+
+
+def _terminal_result(project_root: Path, namespace: argparse.Namespace) -> CommandResult:
+    command, short_name = namespace.command, namespace.short_name
+    summary = _terminal_summary(project_root, namespace)
+    retry = find_committed_terminal_retry(
+        project_root, short_name, command, namespace.expected_snapshot, summary
+    )
+    if retry is not None:
+        return _terminal_commit_result(command, short_name, retry)
+    paths = resolve_proposal_paths(project_root, short_name)
+    parsed = _parse_paths(paths)
+    model = parsed.outcome.model
+    # Only a moved closure may omit its summary, and that case returned above.
+    summary = summary or ""
+    if model is not None:
+        staged = resume_staged_terminal_transition(
+            paths, model, parsed.snapshot, command, namespace.expected_snapshot, summary,
+            dry_run=namespace.dry_run,
+        )
+        if staged is not None:
+            return _terminal_commit_result(command, short_name, staged)
+    base = _mutation_outcome_result(command, short_name, parsed.outcome)
+    if not base.ok or model is None:
+        return base
+    validate = validate_archive if command == "archive" else validate_abandon
+    validation = validate(paths, model, parsed.snapshot, namespace.expected_snapshot, summary)
+    if namespace.dry_run:
+        return CommandResult(
+            command=command,
+            data={
+                "short_name": short_name,
+                "dry_run": True,
+                "would_change": True,
+                "before_snapshot": validation.before_snapshot.to_dict(),
+                "after_snapshot": None,
+                "predicted_changes": list(validation.predicted_changes()),
+                "destination": validation.destination.as_posix(),
+            },
+        )
+    return _terminal_commit_result(
+        command, short_name, commit_terminal_transition(paths, model, validation)
     )
 
 
@@ -1770,7 +1872,7 @@ def _command_hint(arguments: Sequence[str]) -> str:
             "complete-task"
             , "rebuild-index", "validate-index", "doctor"
             , "archive", "abandon", "repair-archive-record", "repair-proposal-format"
-            , "create", "accept", "withdraw-acceptance", "handoff"
+            , "create", "accept", "withdraw-acceptance", "handoff",
         }:
             return argument
     if "--version" in arguments:
@@ -1828,7 +1930,13 @@ def _write_human(result: CommandResult, *, stdout: TextIO, stderr: TextIO) -> No
             stdout.write(f"proposal.md sha256: {snapshot['proposal_sha256']}\n")
             stdout.write(f"tasks.md sha256: {snapshot['tasks_sha256']}\n")
             stdout.write(f"snapshot digest: {snapshot['snapshot_digest']}\n")
-        stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
+        change_id = (result.data.get("change") or {}).get("change_id")
+        if change_id is not None:
+            stdout.write(f"change id: {change_id}\n")
+        if result.data.get("confirmation") != "matched" and all(
+            issue.code == "ABANDON_CONFIRMATION_STALE" for issue in result.errors
+        ):
+            stdout.write(f"reply exactly: 確認放棄 {result.data['short_name']}\n")
     elif result.command == "approve" and result.data:
         stdout.write(
             f"{result.data['short_name']}: approved "
@@ -1942,6 +2050,8 @@ def _human_current_state(result: CommandResult) -> str:
         return str(change.get("state") or data["status"])
     if result.errors:
         return "blocked"
+    if result.command == "handoff":
+        return str(data.get("state", "unknown"))
     if result.command == "validate":
         return "valid"
     if result.command == "list":
