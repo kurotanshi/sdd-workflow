@@ -11,19 +11,29 @@ import json
 import os
 from pathlib import Path
 
-from .active_metadata import ActiveMetadata, parse_active_metadata
+from .active_metadata import (
+    TERMINAL_FIELDS,
+    UNAPPROVED,
+    ActiveMetadata,
+    parse_active_metadata,
+)
 from .approval import (
     approval_manifest_sha256,
     compare_approval_manifests,
     parse_approval_manifest,
     project_approval_manifest,
 )
-from .discovery import ProposalPaths, fixed_root
+from .discovery import (
+    IN_PLACE_WORKFLOW,
+    LEGACY_WORKFLOW,
+    ProposalPaths,
+    fixed_root,
+)
 from .managed_state import compare_attested_state
 from .model import CanonicalProposal
 from .snapshot import SnapshotManifest
 from .summary_input import fold_summary_for_index
-from .transitions import TransitionError
+from .transitions import TransitionError, load_in_place_metadata
 from .active_metadata import serialize_active_metadata
 from .atomic_write import atomic_replace_bytes
 from .managed_state import create_attestation
@@ -46,7 +56,11 @@ class TerminalValidation:
     index_summary: str
     before_snapshot: SnapshotManifest
     metadata: ActiveMetadata | None
-    in_place: bool = False
+    workflow: str = LEGACY_WORKFLOW
+
+    @property
+    def in_place(self) -> bool:
+        return self.workflow != LEGACY_WORKFLOW
 
     def predicted_changes(self) -> tuple[dict[str, str], ...]:
         changes = (
@@ -73,15 +87,14 @@ class TerminalCommitResult:
     outcome: str = "APPLIED"
 
 
-def validate_archive(
+def require_archivable(
     paths: ProposalPaths,
     model: CanonicalProposal,
     current_snapshot: SnapshotManifest,
     expected_snapshot: str,
-    summary: str,
-    *,
-    local_date: date | None = None,
-) -> TerminalValidation:
+) -> ActiveMetadata:
+    """Shared precondition for closure and for revocable acceptance."""
+
     _require_snapshot(current_snapshot, expected_snapshot)
     if model.status != "approved":
         raise TransitionError(
@@ -109,7 +122,20 @@ def validate_archive(
             "complete_research_conclusion",
             "archive requires a non-empty canonical research conclusion",
         )
-    metadata = _validate_attested_approval(paths, model)
+    return _validate_attested_approval(paths, model)
+
+
+def validate_archive(
+    paths: ProposalPaths,
+    model: CanonicalProposal,
+    current_snapshot: SnapshotManifest,
+    expected_snapshot: str,
+    summary: str,
+    *,
+    local_date: date | None = None,
+) -> TerminalValidation:
+    metadata = require_archivable(paths, model, current_snapshot, expected_snapshot)
+    _require_no_acceptance(metadata)
     archive_date = (date.today() if local_date is None else local_date).isoformat()
     destination = paths.sdd_root / "archive" / f"{archive_date}-{model.short_name}"
     if paths.in_place:
@@ -126,7 +152,7 @@ def validate_archive(
         index_summary=fold_summary_for_index(summary),
         before_snapshot=current_snapshot,
         metadata=metadata,
-        in_place=paths.in_place,
+        workflow=paths.workflow,
     )
 
 
@@ -161,6 +187,7 @@ def validate_abandon(
     metadata: ActiveMetadata | None
     if model.status == "approved":
         metadata = _validate_attested_approval(paths, model)
+        _require_no_acceptance(metadata)
     else:
         metadata = _validate_draft_abandonment(paths, model)
     archive_date = (date.today() if local_date is None else local_date).isoformat()
@@ -181,7 +208,7 @@ def validate_abandon(
         index_summary=fold_summary_for_index(summary),
         before_snapshot=current_snapshot,
         metadata=metadata,
-        in_place=paths.in_place,
+        workflow=paths.workflow,
     )
 
 
@@ -212,7 +239,7 @@ def commit_terminal_transition(
         "operation": {"kind": validation.command, "operation_id": operation_id},
     }
     if validation.in_place:
-        terminal["workflow"] = "in-place-v1"
+        terminal["workflow"] = validation.workflow
     after_model = replace(model, status=validation.terminal_status)
     if validation.metadata is None:
         metadata_value = {
@@ -225,14 +252,8 @@ def commit_terminal_transition(
             json.dumps(metadata_value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         ).encode("utf-8")
     else:
-        metadata = ActiveMetadata(
-            approval_state=validation.metadata.approval_state,
-            approval_model_version=validation.metadata.approval_model_version,
-            manifest_sha256=validation.metadata.manifest_sha256,
-            operation_kind=validation.command,
-            operation_id=operation_id,
-            revision=validation.metadata.revision,
-            terminal=terminal,
+        metadata = validation.metadata.successor(
+            validation.command, operation_id, terminal=terminal
         )
         metadata = replace(metadata, attestation=create_attestation(after_model, metadata))
         metadata_bytes = serialize_active_metadata(metadata)
@@ -558,10 +579,23 @@ def _terminal_operation_id(validation: TerminalValidation) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _require_no_acceptance(metadata: ActiveMetadata) -> None:
+    if metadata.acceptance is not None:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_ACTIVE",
+            "withdraw_acceptance",
+            "Withdraw the current acceptance before closing or abandoning this proposal",
+        )
+
+
 def _validate_draft_abandonment(
     paths: ProposalPaths, model: CanonicalProposal
 ) -> ActiveMetadata | None:
     machine = paths.directory / ".sdd"
+    if paths.workflow == IN_PLACE_WORKFLOW:
+        managed = load_in_place_metadata(paths)
+        if managed.approval_state == UNAPPROVED and not (machine / "approval-manifest.json").exists():
+            return managed
     if not machine.exists():
         return None
     if machine.is_dir() and not any(machine.iterdir()):
@@ -721,14 +755,16 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
         value = json.loads(metadata.read_bytes()) if metadata.exists() else {}
         if not isinstance(value, dict):
             raise invalid
-        if "terminal" not in value:
+        version = 2 if paths.workflow == IN_PLACE_WORKFLOW else 1
+        if TERMINAL_FIELDS[version] not in value:
             if model and model.status in {"completed", "abandoned"}:
                 raise invalid
             return None
-        terminal = value["terminal"]
+        terminal = value[TERMINAL_FIELDS[version]]
         if (model is None or not isinstance(terminal, dict)
-                or terminal["workflow"] != "in-place-v1"
-                or terminal["terminal_metadata_version"] != 1 or value["metadata_version"] != 1
+                or terminal["workflow"] != paths.workflow
+                or terminal["terminal_metadata_version"] != 1
+                or value["metadata_version"] != version
                 or terminal["short_name"] != model.short_name
                 or terminal["destination_directory"] != paths.directory.name):
             raise invalid
@@ -751,13 +787,19 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
             raise invalid
         validation = TerminalValidation(
             command, source, status, date.fromisoformat(terminal["archive_date"]).isoformat(),
-            paths.directory, summary, fold_summary_for_index(summary), snapshot, None, True,
+            paths.directory, summary, fold_summary_for_index(summary), snapshot, None, paths.workflow,
         )
         if (terminal["operation"] != value["last_operation"]
                 or terminal["operation"]["operation_id"] != _terminal_operation_id(validation)):
             raise invalid
         if source == "approved":
             _validate_attested_approval(paths, replace(model, status=status))
+        elif paths.workflow == IN_PLACE_WORKFLOW:
+            managed = load_in_place_metadata(paths)
+            if managed.attestation is None or compare_attested_state(
+                managed.attestation, replace(model, status=status), managed
+            ):
+                raise invalid
         return validation
     except (TypeError, ValueError, KeyError) as error:
         raise invalid from error

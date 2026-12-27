@@ -36,10 +36,14 @@ def validate_package() -> None:
         "scripts/sdd_core/archive_model.py",
         "scripts/sdd_core/archive_index.py",
         "scripts/sdd_core/atomic_write.py",
+        "scripts/sdd_core/change_record.py",
         "scripts/sdd_core/cli.py",
+        "scripts/sdd_core/creation.py",
+        "scripts/sdd_core/delivery.py",
         "scripts/sdd_core/diagnostics.py",
         "scripts/sdd_core/discovery.py",
         "scripts/sdd_core/doctor.py",
+        "scripts/sdd_core/git_state.py",
         "scripts/sdd_core/model.py",
         "scripts/sdd_core/runtime_discovery.py",
         "scripts/sdd_core/runtime_identity.py",
@@ -126,6 +130,7 @@ def validate_package() -> None:
         "complete-task"
         , "rebuild-index", "validate-index", "doctor", "archive", "abandon"
         , "repair-archive-record", "repair-proposal-format"
+        , "create", "accept", "withdraw-acceptance"
     }
     if commands != expected or "parse" in commands:
         raise AssertionError(f"unexpected public CLI commands: {sorted(commands)}")

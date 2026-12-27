@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+from .active_metadata import (
+    IN_PLACE_METADATA_VERSION,
+    IN_PLACE_WORKFLOW,
+    METADATA_VERSION,
+)
 
 
 class RootSource(str, Enum):
@@ -30,6 +37,8 @@ class ProjectDiscoveryError(RuntimeError):
 
 
 SHORT_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+LEGACY_WORKFLOW = "legacy"
+NESTED_WORKFLOW = "in-place-v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,10 +48,15 @@ class ProposalPaths:
     directory: Path
     proposal: Path
     tasks: Path
+    workflow: str = LEGACY_WORKFLOW
 
     @property
     def in_place(self) -> bool:
-        return self.directory.parent == self.sdd_root / "changes"
+        return self.workflow != LEGACY_WORKFLOW
+
+    @property
+    def relative(self) -> str:
+        return self.directory.relative_to(self.project_root).as_posix()
 
 
 def fixed_root(sdd: Path) -> Path | None:
@@ -50,9 +64,44 @@ def fixed_root(sdd: Path) -> Path | None:
     parent = sdd / "changes"
     if parent.is_symlink():
         raise _symlink_error(parent)
-    if not parent.is_dir() or any((parent / name).exists() for name in ("proposal.md", "tasks.md")):
+    if not parent.is_dir() or any((parent / name).exists() for name in ("proposal.md", "tasks.md", ".sdd")):
         return None
     return parent
+
+
+def detect_workflow(directory: Path, *, nested: bool) -> str:
+    """Select a workflow generation from stored evidence, never from absence of files.
+
+    Unreadable or versionless metadata keeps its historical (path-based) meaning;
+    the owning command still validates it and fails closed.
+    """
+
+    default = NESTED_WORKFLOW if nested else LEGACY_WORKFLOW
+    metadata = directory / ".sdd/metadata.json"
+    if metadata.parent.is_symlink() or metadata.is_symlink() or not metadata.is_file():
+        return default
+    try:
+        value = json.loads(metadata.read_bytes())
+    except (OSError, ValueError):
+        return default
+    if not isinstance(value, dict) or "metadata_version" not in value:
+        return default
+    version = value["metadata_version"]
+    if version == METADATA_VERSION and type(version) is int:
+        return default
+    if version != IN_PLACE_METADATA_VERSION or type(version) is not int:
+        raise ProposalPathError(
+            "ERROR_UNSUPPORTED_METADATA_VERSION",
+            "use_supported_engine",
+            f"Unsupported metadata version {version!r}: {metadata}",
+        )
+    if nested:
+        raise ProposalPathError(
+            "AMBIGUOUS_STATE",
+            "inspect_machine_metadata",
+            f"Version 2 metadata is not valid under sdd/changes/: {metadata}",
+        )
+    return IN_PLACE_WORKFLOW
 
 
 class ProposalPathError(RuntimeError):
@@ -190,6 +239,7 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
         directory=directory_resolved,
         proposal=artifacts[0],
         tasks=artifacts[1],
+        workflow=detect_workflow(directory_resolved, nested=directory.parent != sdd),
     )
 
 

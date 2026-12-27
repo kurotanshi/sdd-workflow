@@ -21,6 +21,14 @@ terminal recovery, or doctor finding.
 | `provide_recovery_input` | Ask only for the listed non-derived values; never infer them |
 | `resume_or_restore_recovery` | Report the operation ID and ask whether to resume the same evidence or explicitly restore |
 | `inspect_recovery_state`, `inspect_lifecycle_state` | Stop automatic recovery; preserve private evidence and report the observed conflict |
+| `finish_proposal_authoring` | A reserved proposal still lacks the named file; write it in the same directory, never recreate or delete the reservation |
+| `withdraw_acceptance` | Accepted evidence no longer covers the result; withdraw with the reason, rework, and accept again |
+| `commit_product_changes` | List the reported paths and ask for commit authorization; never accept uncommitted results |
+| `select_delivery_target` | Pass the PR's target branch as `--target`; ask only when it is unknown |
+| `inspect_git_repository` | Report the missing Git evidence; do not switch to local closure on your own |
+| `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
+| `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
+| `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -51,9 +59,36 @@ confirmation in a file.
 | `COMMITTED_DERIVED_ARTIFACT_STALE` | Archive move committed; do not move it back; run `rebuild-index`, validate, then report |
 | Any other error | Stop according to stable action |
 
-Fixed proposals under `sdd/changes/` close with a local status replacement and matching in-place terminal metadata. Never rebuild INDEX to repair them. Retry an interrupted terminal write only with the original operation, summary and source snapshot. Stop on mismatched evidence.
+In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally) close with a local status replacement and matching terminal metadata. Never rebuild INDEX to repair them. Retry an interrupted terminal write only with the original operation, summary and source snapshot. Stop on mismatched evidence.
 
-For flat proposals, archive directories are terminal authority; INDEX is derived. Never create,
+## Acceptance and integration evidence
+
+`accept` changes only machine metadata; the canonical status stays `approved`.
+If its response is lost, rerun `status`: an `acceptance` in `data.change` with
+the same summary and head commit means it was recorded. Repeating identical
+arguments then returns `ALREADY_APPLIED`. After a withdrawal, an old request
+is rejected until it names the withdrawn ID with `--supersedes`; read the
+expected ID from `last_withdrawn_acceptance` and renew the user's acceptance
+before passing it.
+
+A pending integration is not an error. Explain each `delivery.reasons` value:
+
+| Reason | Meaning |
+| --- | --- |
+| `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
+| `unaccepted_changes_in_integration` | The commit that integrated it also carries files outside the acceptance |
+| `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
+| `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
+| `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |
+
+The CLI reads local refs only (`remote_freshness: not_verified`). Never
+convert pending evidence into completion, withdrawal, or local closure
+without the user's decision. A later revert keeps the historical completion
+and reports `current_product: changed`.
+
+## Archive authority
+
+For legacy proposals, archive directories are terminal authority; INDEX is derived. Never create,
 move, merge, overwrite, delete, or edit an archive directory or INDEX directly.
 Use `doctor` when evidence is ambiguous or partial. It reports observations,
 not actor or cause, and does not authorize repair unless its action proves the

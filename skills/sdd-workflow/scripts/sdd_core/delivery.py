@@ -1,0 +1,432 @@
+"""Revocable acceptance and read-only integration evidence for in-place proposals.
+
+Acceptance binds an approved, fully completed proposal to a committed product
+baseline. Completion through a pull request is derived from the target branch
+and is never written back. Ancestry, branch names, file lists and patch
+similarity are not treated as proof; exact accepted content is.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from typing import Any
+
+from .active_metadata import ActiveMetadata, parse_active_metadata, serialize_active_metadata
+from .atomic_write import atomic_replace_bytes
+from .discovery import IN_PLACE_WORKFLOW, ProposalPaths
+from .git_state import ARTIFACT_NAMES, GitEvidenceError, GitRepository, TreeEntry
+from .managed_state import create_attestation
+from .model import CanonicalProposal
+from .snapshot import SnapshotManifest, build_snapshot
+from .terminal_transitions import require_archivable
+from .transitions import TransitionError
+
+
+ACCEPTANCE_VERSION = 1
+_OID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_ACCEPTANCE_FIELDS = frozenset({
+    "acceptance_version", "acceptance_id", "source_snapshot", "summary", "accepted_at",
+    "target_ref", "base_commit", "head_commit", "changes", "supersedes",
+})
+_REPORTED_PATHS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptanceResult:
+    acceptance_id: str
+    applied: bool
+    record: dict[str, Any]
+
+
+def accept_change(
+    paths: ProposalPaths,
+    model: CanonicalProposal,
+    snapshot: SnapshotManifest,
+    expected_snapshot: str,
+    summary: str,
+    *,
+    target: str | None = None,
+    supersedes: str | None = None,
+    now_utc: datetime | None = None,
+) -> AcceptanceResult:
+    _require_in_place(paths)
+    metadata = require_archivable(paths, model, snapshot, expected_snapshot)
+    try:
+        repository = GitRepository(paths.project_root)
+        head = repository.commit("HEAD")
+    except GitEvidenceError as error:
+        raise _git_required(str(error)) from error
+
+    if metadata.acceptance is not None:
+        current = validate_acceptance(metadata.acceptance)
+        same_request = (
+            current["source_snapshot"] == snapshot.to_dict()
+            and current["summary"] == summary
+            and current["supersedes"] == supersedes
+            and (target is None or _resolve_target(repository, target) == current["target_ref"])
+        )
+        if same_request and _candidate(repository, paths, current)["state"] == "unchanged":
+            return AcceptanceResult(current["acceptance_id"], False, current)
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_ACTIVE", "withdraw_acceptance",
+            "Another acceptance is active; withdraw it before accepting changed results",
+            data={"acceptance_id": current["acceptance_id"]},
+        )
+    # The proposal snapshot does not change across accept/withdraw. Requiring the
+    # withdrawn ID stops a delayed retry from silently restoring old acceptance.
+    previous = (
+        metadata.acceptance_history[-1].get("acceptance_id")
+        if metadata.acceptance_history else None
+    )
+    if supersedes != previous:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_SUPERSEDES_MISMATCH", "refresh_status",
+            "Acceptance must name the latest withdrawn acceptance it supersedes",
+            data={"expected_supersedes": previous},
+        )
+
+    target_ref = _resolve_target(repository, target)
+    if target_ref == repository.current_ref():
+        raise TransitionError(
+            "ERROR_DELIVERY_TARGET_INVALID", "select_delivery_target",
+            f"The delivery target is the branch being accepted: {target_ref}",
+        )
+    dirty = _dirty_product_paths(repository, paths)
+    if dirty:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_BASELINE_DIRTY", "commit_product_changes",
+            "Accepted product results must be committed so they can be verified later",
+            data={"paths": dirty[:_REPORTED_PATHS], "path_count": len(dirty)},
+        )
+    try:
+        base = repository.text("merge-base", repository.commit(target_ref), head)
+        changes = _product_changes(repository, paths, base, head)
+        ignored = repository.run(
+            "check-ignore", "--no-index", "-q", "--", str(paths.directory / ".sdd/metadata.json")
+        ).returncode == 0
+    except GitEvidenceError as error:
+        raise _git_required("The delivery target shares no verifiable history") from error
+    if not changes and ignored:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_BASELINE_EMPTY", "confirm_local_closure",
+            "No product change or shareable acceptance record exists to integrate",
+        )
+
+    core = {
+        "acceptance_version": ACCEPTANCE_VERSION,
+        "source_snapshot": snapshot.to_dict(),
+        "summary": summary,
+        "target_ref": target_ref,
+        "base_commit": base,
+        "head_commit": head,
+        "changes": [item.to_dict() for item in changes],
+        "supersedes": supersedes,
+    }
+    acceptance_id = _acceptance_id(core)
+    record = {**core, "acceptance_id": acceptance_id, "accepted_at": _timestamp(now_utc)}
+    _write(paths, model, metadata.successor("accept", acceptance_id, acceptance=record))
+    return AcceptanceResult(acceptance_id, True, record)
+
+
+def withdraw_acceptance(
+    paths: ProposalPaths,
+    model: CanonicalProposal,
+    metadata: ActiveMetadata,
+    snapshot: SnapshotManifest,
+    expected_acceptance: str,
+    reason: str,
+    *,
+    now_utc: datetime | None = None,
+) -> AcceptanceResult:
+    _require_in_place(paths)
+    if metadata.acceptance is None:
+        last = metadata.acceptance_history[-1] if metadata.acceptance_history else {}
+        withdrawn = last.get("withdrawn")
+        if (
+            last.get("acceptance_id") == expected_acceptance
+            and isinstance(withdrawn, dict)
+            and withdrawn.get("reason") == reason
+        ):
+            return AcceptanceResult(expected_acceptance, False, last)
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_NOT_ACTIVE", "refresh_status", "No active acceptance to withdraw"
+        )
+    record = validate_acceptance(metadata.acceptance)
+    if record["acceptance_id"] != expected_acceptance:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_MISMATCH", "refresh_status",
+            "Expected acceptance does not match the active acceptance",
+        )
+    if evaluate_delivery(paths, metadata, snapshot)["delivery"]["state"] == "integrated":
+        raise TransitionError(
+            "ERROR_INVALID_SOURCE_STATE", "create_or_select_proposal",
+            "Integrated results are completed history; use a new proposal for later changes",
+        )
+    withdrawn_record = {
+        **record, "withdrawn": {"reason": reason, "withdrawn_at": _timestamp(now_utc)}
+    }
+    operation_id = hashlib.sha256(
+        f"withdraw-acceptance\0{expected_acceptance}\0{reason}".encode("utf-8")
+    ).hexdigest()
+    _write(paths, model, metadata.successor(
+        "withdraw-acceptance", operation_id, acceptance=None,
+        acceptance_history=(*metadata.acceptance_history, withdrawn_record),
+    ))
+    return AcceptanceResult(expected_acceptance, True, withdrawn_record)
+
+
+def evaluate_delivery(
+    paths: ProposalPaths, metadata: ActiveMetadata, snapshot: SnapshotManifest
+) -> dict[str, Any]:
+    """Judge candidate drift and integration independently, without any write."""
+
+    record = validate_acceptance(metadata.acceptance)
+    delivery: dict[str, Any] = {
+        "state": "pending", "target_ref": record["target_ref"], "integrated_commit": None,
+        "integrated_on": None, "current_product": "unknown", "record_on_target": None,
+        "reasons": [], "remote_freshness": "not_verified",
+    }
+    candidate: dict[str, Any] = {"state": "unknown", "changed_paths": [], "changed_count": 0}
+    snapshot_matches = snapshot.to_dict() == record["source_snapshot"]
+    try:
+        repository = GitRepository(paths.project_root)
+    except GitEvidenceError:
+        delivery["reasons"].append("git_unavailable")
+        return {"candidate": candidate, "delivery": delivery}
+    try:
+        candidate = _candidate(repository, paths, record)
+    except GitEvidenceError:
+        pass
+    if not snapshot_matches:
+        candidate = {**candidate, "state": "changed", "proposal_changed": True}
+    try:
+        _evaluate_target(repository, paths, metadata, record, delivery)
+    except GitEvidenceError:
+        delivery["reasons"].append("target_history_unavailable")
+    if not snapshot_matches:
+        delivery["reasons"].append("proposal_snapshot_changed")
+    delivery["reasons"] = sorted(set(delivery["reasons"]))
+    if delivery["integrated_commit"] is not None and not delivery["reasons"]:
+        delivery["state"] = "integrated"
+    else:
+        delivery["integrated_commit"] = delivery["integrated_on"] = None
+    return {"candidate": candidate, "delivery": delivery}
+
+
+def _evaluate_target(
+    repository: GitRepository,
+    paths: ProposalPaths,
+    metadata: ActiveMetadata,
+    record: dict[str, Any],
+    delivery: dict[str, Any],
+) -> None:
+    reasons = delivery["reasons"]
+    try:
+        tip = repository.commit(record["target_ref"])
+    except GitEvidenceError:
+        reasons.append("target_ref_unavailable")
+        return
+    try:
+        base = repository.commit(record["base_commit"])
+    except GitEvidenceError:
+        reasons.append("base_commit_unavailable")
+        return
+    accepted = {item["path"]: TreeEntry(**item) for item in record["changes"]}
+    metadata_path = repository.relative(paths.directory / ".sdd/metadata.json")
+    # Only a tracked record can be expected on the target. A local-only proposal
+    # is judged by exact product content alone.
+    shared = bool(repository.raw(
+        "--literal-pathspecs", "ls-files", "-z", "--", str(paths.directory / ".sdd/metadata.json")
+    ))
+    record_commit = None
+    if shared or not accepted:
+        for commit in repository.first_parent_commits(base, tip, [metadata_path]):
+            if _record_matches(repository, paths, commit, metadata_path, metadata, record):
+                record_commit = commit
+                break
+        delivery["record_on_target"] = record_commit is not None
+        if record_commit is None:
+            reasons.append("acceptance_record_missing_on_target")
+        elif (
+            # A revert may remove the record without undoing the historical fact;
+            # only contradictory evidence at the tip is a conflict.
+            repository.blob(tip, metadata_path) is not None
+            and not _record_matches(repository, paths, tip, metadata_path, metadata, record)
+        ):
+            reasons.append("acceptance_record_conflict")
+
+    product_commit = record_commit if not accepted else None
+    unaccepted = False
+    for commit in repository.first_parent_commits(base, tip, accepted) if accepted else ():
+        if repository.entries(commit, accepted) != accepted:
+            continue
+        extra = {
+            item.path for item in _product_changes(repository, paths, f"{commit}^1", commit)
+        } - set(accepted)
+        if extra:
+            unaccepted = True
+            continue
+        product_commit = commit
+        break
+    if product_commit is None:
+        reasons.append(
+            "unaccepted_changes_in_integration" if unaccepted else "accepted_product_not_found"
+        )
+        return
+    delivery["integrated_commit"] = product_commit
+    delivery["integrated_on"] = repository.text("show", "-s", "--format=%cs", product_commit)
+    delivery["current_product"] = (
+        "present" if repository.entries(tip, accepted) == accepted else "changed"
+    )
+
+
+def _record_matches(
+    repository: GitRepository,
+    paths: ProposalPaths,
+    commit: str,
+    metadata_path: str,
+    metadata: ActiveMetadata,
+    record: dict[str, Any],
+) -> bool:
+    raw = repository.blob(commit, metadata_path)
+    if raw is None:
+        return False
+    try:
+        stored = parse_active_metadata(raw)
+    except ValueError:
+        return False
+    if stored.change_id != metadata.change_id or stored.acceptance != record:
+        return False
+    proposal = repository.blob(commit, repository.relative(paths.proposal))
+    tasks = repository.blob(commit, repository.relative(paths.tasks))
+    return (
+        proposal is not None and tasks is not None
+        and build_snapshot(proposal, tasks).to_dict() == record["source_snapshot"]
+    )
+
+
+def validate_acceptance(value: object) -> dict[str, Any]:
+    invalid = TransitionError(
+        "ERROR_ACCEPTANCE_INVALID", "inspect_machine_metadata",
+        "Acceptance evidence is malformed or does not match its identity",
+    )
+    if not isinstance(value, dict) or set(value) != _ACCEPTANCE_FIELDS:
+        raise invalid
+    if value["acceptance_version"] != ACCEPTANCE_VERSION:
+        raise TransitionError(
+            "ERROR_UNSUPPORTED_ACCEPTANCE_VERSION", "use_supported_engine",
+            f"Unsupported acceptance version: {value['acceptance_version']!r}",
+        )
+    changes = value["changes"]
+    if (
+        not all(isinstance(value[key], str) and _OID.fullmatch(value[key])
+                for key in ("base_commit", "head_commit"))
+        or not isinstance(value["target_ref"], str)
+        or not value["target_ref"].startswith(("refs/heads/", "refs/remotes/"))
+        or not isinstance(changes, list)
+        or not all(isinstance(item, dict) and set(item) == {"path", "mode", "oid"}
+                   for item in changes)
+        or value["acceptance_id"] != _acceptance_id(
+            {key: item for key, item in value.items() if key not in {"acceptance_id", "accepted_at"}}
+        )
+    ):
+        raise invalid
+    return value
+
+
+def _acceptance_id(core: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(
+        {"kind": "accept", **core}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+
+
+def _candidate(
+    repository: GitRepository, paths: ProposalPaths, record: dict[str, Any]
+) -> dict[str, Any]:
+    head = repository.commit("HEAD")
+    changed = {
+        item.path for item in _product_changes(repository, paths, record["head_commit"], head)
+    } | set(_dirty_product_paths(repository, paths))
+    ordered = sorted(changed)
+    return {
+        "state": "changed" if ordered else "unchanged",
+        "changed_paths": ordered[:_REPORTED_PATHS],
+        "changed_count": len(ordered),
+    }
+
+
+def _product_changes(
+    repository: GitRepository, paths: ProposalPaths, before: str, after: str
+) -> tuple[TreeEntry, ...]:
+    """Everything except this proposal's four managed artifacts is product."""
+
+    prefix = repository.relative(paths.directory)
+    managed = {f"{prefix}/{name}" for name in ARTIFACT_NAMES}
+    return tuple(item for item in repository.diff(before, after) if item.path not in managed)
+
+
+def _dirty_product_paths(repository: GitRepository, paths: ProposalPaths) -> list[str]:
+    own = repository.relative(paths.directory)
+    managed = {f"{own}/{name}" for name in ARTIFACT_NAMES}
+    root = repository.relative(paths.sdd_root) + "/"
+    return sorted(
+        path for code, path in repository.worktree_changes()
+        if path not in managed
+        # Another proposal's untracked draft is not part of this delivery.
+        and not (code == "??" and path.startswith(root) and not path.startswith(own + "/"))
+    )
+
+
+def _resolve_target(repository: GitRepository, target: str | None) -> str:
+    try:
+        name = target or repository.text("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    except GitEvidenceError as error:
+        raise TransitionError(
+            "ERROR_DELIVERY_TARGET_REQUIRED", "select_delivery_target",
+            "No default remote branch is recorded; name the target branch explicitly",
+        ) from error
+    try:
+        full = repository.text(
+            "rev-parse", "--verify", "--symbolic-full-name", "--end-of-options", name
+        ).splitlines()[-1]
+        repository.commit(full)
+    except (GitEvidenceError, IndexError) as error:
+        full = ""
+        cause: Exception | None = error
+    else:
+        cause = None
+    if not full.startswith(("refs/heads/", "refs/remotes/")):
+        raise TransitionError(
+            "ERROR_DELIVERY_TARGET_INVALID", "select_delivery_target",
+            f"Delivery target is not an available branch: {name}",
+        ) from cause
+    return full
+
+
+def _write(paths: ProposalPaths, model: CanonicalProposal, metadata: ActiveMetadata) -> None:
+    metadata = replace(metadata, attestation=create_attestation(model, metadata))
+    atomic_replace_bytes(
+        paths.directory / ".sdd/metadata.json", serialize_active_metadata(metadata)
+    )
+
+
+def _timestamp(moment: datetime | None) -> str:
+    value = datetime.now(timezone.utc) if moment is None else moment
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _require_in_place(paths: ProposalPaths) -> None:
+    if paths.workflow != IN_PLACE_WORKFLOW:
+        raise TransitionError(
+            "ERROR_WORKFLOW_UNSUPPORTED", "follow_original_workflow",
+            f"Revocable acceptance applies only to {IN_PLACE_WORKFLOW} proposals, "
+            f"found: {paths.workflow}",
+        )
+
+
+def _git_required(message: str) -> TransitionError:
+    return TransitionError("ERROR_GIT_EVIDENCE_REQUIRED", "inspect_git_repository", message)

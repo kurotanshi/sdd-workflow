@@ -134,6 +134,17 @@ Terminal staging, the directory-move commit point, retry evidence, and activatio
 - It rejects symlink or non-regular targets and a symlink/non-directory parent, then uses `os.replace()` for the individual-file commit point.
 - Any failure before or during replacement removes the temporary file. A failed replacement leaves the prior target bytes intact. This contract does not claim a cross-file transaction or directory-entry durability after power loss.
 
-## Fixed-path proposals
+## In-place workflows
 
-New sdd/changes/SHORT_NAME directories keep their original path through closure. Existing sdd/SHORT_NAME proposals still move at closure. Terminal authority for the new layout is specified in archive-model.md.
+New proposals use `in-place-v2`: they keep `sdd/SHORT_NAME/` for their whole
+life and carry an immutable `change_id`. `legacy` and `in-place-v1` proposals
+keep their original rules and are never migrated. `change_record.py` is the
+single read-only projection behind `status`, `list`, `validate --all`, and
+`doctor`, so these commands cannot disagree about one record.
+
+Authorities stay separate. Proposal status remains the lifecycle authority and
+stays `approved` while accepted. `.sdd/metadata.json` holds revocable acceptance
+evidence. Integration is a fact of the target branch, derived by
+`delivery.py` through read-only Git commands and never copied back into project
+files. See [`archive-model.md`](./archive-model.md) and
+[`transaction-protocol.md`](./transaction-protocol.md).

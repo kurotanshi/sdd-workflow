@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from .active_metadata import METADATA_VERSION
+from .active_metadata import METADATA_VERSION, SUPPORTED_METADATA_VERSIONS
 from .approval import APPROVAL_MODEL_VERSION
 from .archive_model import ARCHIVE_MODEL_VERSION
 from .managed_state import ATTESTATION_VERSION
@@ -21,8 +21,11 @@ HANDSHAKE_VERSION = 1
 CLI_OUTPUT_VERSION = 1
 TERMINAL_METADATA_VERSION = 1
 CAPABILITIES = (
+    "acceptance-v1",
     "approval-manifest-v1",
     "archive-model-v1",
+    "change-identity-v2",
+    "change-records-v1",
     "doctor-v1",
     "managed-attestation-v1",
     "managed-transitions-v1",
@@ -32,6 +35,12 @@ CAPABILITIES = (
     "schema-v2",
     "terminal-transitions-v1",
 )
+_LEGACY_CAPABILITIES = ("managed-transitions-v1", "terminal-transitions-v1")
+WORKFLOW_CAPABILITIES = {
+    "legacy": _LEGACY_CAPABILITIES,
+    "in-place-v1": _LEGACY_CAPABILITIES,
+    "in-place-v2": ("acceptance-v1", "change-identity-v2", *_LEGACY_CAPABILITIES),
+}
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 IDENTITY_MANIFEST = PACKAGE_ROOT / "runtime-identity.json"
@@ -64,6 +73,7 @@ def runtime_handshake() -> dict[str, Any]:
             "snapshot": SNAPSHOT_VERSION,
             "terminal_metadata": TERMINAL_METADATA_VERSION,
         },
+        "supported_active_metadata_versions": list(SUPPORTED_METADATA_VERSIONS),
         "runtime_identity_sha256": _sha256(IDENTITY_MANIFEST),
         "skill_sha256": _sha256(SKILL_FILE),
     }
