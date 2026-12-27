@@ -216,7 +216,7 @@ class WorkerResultTests(ParallelCase):
     def test_results_outside_the_assignment_are_rejected(self) -> None:
         plan = self.start()
         base, (first, second) = plan["base_commit"], plan["ready"]
-        for files in ({"a.txt": "x", "other.txt": "x"}, {"a.txt": "x", "A.txt": "x"},
+        for files in ({"a.txt": "x", "other.txt": "x"}, {"A.txt": "x"},
                       {"a.txt": "x", f"sdd/{NAME}/tasks.md": "x"}):
             with self.subTest(files=sorted(files)):
                 self.check(first, self.worker(first, files, base=base), base,
