@@ -243,6 +243,22 @@ class DeliveryRegressions(DeliveryCase):
         self.assertEqual((change["state"], change["delivery"]["reasons"]),
                          ("accepted", ["accepted_product_not_found"]))
 
+    def test_metadata_left_out_of_the_worktree_does_not_downgrade_a_proposal(self) -> None:
+        self.repository()
+        self.author()
+        self.commit("draft")
+        self.git("sparse-checkout", "set", "--no-cone", "/*", "!/sdd/*/.sdd/")
+        for command in (("approve",), ("abandon", "--summary", "不做了")):
+            code, result = invoke(self.root, [
+                command[0], NAME, "--expected-snapshot", self.digest(), *command[1:],
+            ])
+            self.assertEqual((code, result["errors"][0]["code"]),
+                             (1, "ERROR_MACHINE_METADATA_INVALID"))
+        self.assertFalse((self.path / ".sdd").exists())
+        self.git("sparse-checkout", "disable")
+        self.approve()
+        self.assertEqual(self.change()["workflow"], "in-place-v2")
+
     def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
         def write(message: str, **files: str) -> None:
             for name, text in files.items():
@@ -809,15 +825,29 @@ class HandoffRegressions(InterruptionTests):
         self.git("rebase", "-q", "origin/main", cwd=clone)
         self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
 
+    def test_archive_amended_into_the_approval_commit_is_still_progress(self) -> None:
+        self.repository()
+        self.legacy()
+        self.approve()
+        self.commit("legacy approval")
+        clone = self.clone()
+        self.complete()
+        self.cli("archive", NAME, "--expected-snapshot", self.digest(), "--summary", "完成")
+        self.git("add", "-A")
+        self.git("commit", "--amend", "-m", "implement and archive")
+        self.git("fetch", "-q", cwd=clone)
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+
     def test_sparse_worktree_still_counts_its_approval_and_progress(self) -> None:
         linked = self.linked()
         self.revise("第二項", "新版第二項")
         self.complete()
         self.commit("new approval and first task")
-        self.git("sparse-checkout", "set", "--no-cone", "/*", "!/sdd/*/.sdd/")
-        self.assertFalse((self.path / ".sdd/metadata.json").exists())
-        self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
-        self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
+        for patterns in (("/*", "!/sdd/*/.sdd/"), ("**/tasks.md",)):
+            self.git("sparse-checkout", "set", "--no-cone", *patterns)
+            self.assertFalse((self.path / ".sdd/metadata.json").exists())
+            self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
+            self.blocked("HANDOFF_PROGRESS_ELSEWHERE", root=linked)
 
     def test_two_open_revisions_of_one_approval_need_a_choice(self) -> None:
         linked = self.linked()
