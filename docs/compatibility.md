@@ -51,6 +51,10 @@ Discovery failures stop before project mutation:
 
 See [`install-methods.md`](./install-methods.md) for user-facing package paths.
 
+Every managed write, including `create`, `rebuild-index`, and legacy proposals,
+checks the installed package first and changes nothing when it is inconsistent.
+Read-only commands, including `--dry-run` and repair preflight, keep working.
+
 ## Artifact handling
 
 Read compatibility does not imply mutation compatibility. Unknown proposal

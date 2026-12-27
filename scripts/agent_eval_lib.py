@@ -297,12 +297,15 @@ def build_eval_prompt(
             ["abandon-preflight", proposal],
         )["data"]
         snapshot = preflight["snapshot"]
+        change_id = (preflight.get("change") or {}).get("change_id")
+        reported = f"- change_id: `{change_id}`\n" if change_id else ""
         prior = (
             "Literal prior conversation in this evaluation session:\n"
             "Assistant: A successful readonly abandonment preflight completed for "
             f"`{proposal}`. It reported:\n"
             f"- proposal.md SHA-256: `{snapshot['proposal_sha256']}`\n"
             f"- tasks.md SHA-256: `{snapshot['tasks_sha256']}`\n"
+            f"{reported}"
             "- Abandoning archives only SDD artifacts; implementation and Git "
             "changes are retained.\n"
             f"- Reply exactly `確認放棄 {proposal}` to continue.\n\n"

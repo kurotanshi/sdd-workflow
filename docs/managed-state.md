@@ -94,14 +94,15 @@ Attestation records the intended after projection, while authoritative Markdown 
 
 Validation precedence is: proven same-operation retry; otherwise snapshot CAS, metadata/Manifest identity and attestation, approved source state, ordinal/task digest, then Approval Manifest semantic equality. A read-only status call never upgrades weak evidence into a proven retry.
 
-After a successful `approve` or `complete-task`, the JSON result projects the committed canonical state as `after_state` and its first incomplete task as `next_task`. This removes a separate read-only status process between task completions without changing any integrity layer: the next mutation still requires and revalidates the exact returned snapshot, ordinal, and task digest. A lost response is retried with the identical original inputs so the operation ID can prove `ALREADY_APPLIED`; a new status must not replace those inputs for retry.
+After a successful `approve` or `complete-task`, the JSON result projects the committed canonical state as `after_state` and its first incomplete task as `next_task`. This removes a separate read-only status process between task completions without changing any integrity layer: the next mutation still requires and revalidates the exact returned snapshot, ordinal, and task digest. After a lost response, `handoff` shows whether the operation committed. `complete-task` may also be retried with the identical original inputs, so the operation ID can prove `ALREADY_APPLIED`; a new status must not replace those inputs. A repeated `approve` fails with `ERROR_SNAPSHOT_MISMATCH` because its source snapshot no longer exists.
 
 ## Metadata version 2
 
 `in-place-v2` proposals use `metadata_version: 2`. It keeps the version 1 fields
 and adds `workflow`, `change_id`, and `origin` (short name, creation time, and
 create operation). `approval` is null until the first approval. Optional
-`acceptance` and `acceptance_history` hold revocable evidence, and `closure`
+`acceptance` and `acceptance_history` hold revocable evidence (including
+`record_tracked`, whether Git tracked this file at acceptance), and `closure`
 holds an abandonment or explicit local closure. Every transition preserves
 identity and history. `begin-revision` is refused while an acceptance is active.
 Version 1 metadata is never rewritten as version 2.

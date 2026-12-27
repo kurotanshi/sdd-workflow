@@ -123,8 +123,7 @@ class AcceptanceTests(DeliveryCase):
         first = self.accepted()
         digest = self.digest()
         self.fails("ERROR_ACCEPTANCE_ACTIVE", "begin-revision", NAME, "--expected-snapshot", digest)
-        self.fails("ERROR_ACCEPTANCE_ACTIVE", "abandon", NAME, "--expected-snapshot", digest,
-                   "--summary", "x")
+        self.fails("ERROR_ACCEPTANCE_ACTIVE", *self.abandoning())
         self.fails("ERROR_ACCEPTANCE_ACTIVE", "archive", NAME, "--expected-snapshot", digest,
                    "--summary", "x", "--local-closure")
         self.cli("withdraw-acceptance", NAME, "--expected-acceptance", first, "--reason", "改需求")

@@ -57,7 +57,7 @@ Only when a trade-off with lasting impact would otherwise be lost, add `### 決�
 - `技術決定`: chosen by the Agent within scope.
 - `待決定`: open; name who decides. Resolve it before approval if it could change behavior, scope, or acceptance.
 
-After approval, such a change uses revision; other technical choices go to the project's existing decision location, otherwise the completion report and PR description. If `tracking.mode` is not `tracked`, tell the user this record is not shared through Git.
+After approval, such a change uses revision; other technical choices go to the project's existing decision location, otherwise the completion report and PR description. If `tracking.files` shows `proposal.md` as `ignored` or `untracked`, tell the user this record is not shared through Git.
 
 ## Revision
 

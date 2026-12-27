@@ -62,8 +62,10 @@ class ActiveMetadata:
                 "use_supported_engine",
                 f"Unsupported metadata version: {self.metadata_version!r}",
             )
-        if not self.operation_kind or not self.operation_id:
-            raise _invalid("last_operation kind and operation_id must be non-empty")
+        if not all(
+            isinstance(item, str) and item for item in (self.operation_kind, self.operation_id)
+        ):
+            raise _invalid("last_operation kind and operation_id must be non-empty strings")
         if self.metadata_version == IN_PLACE_METADATA_VERSION:
             self._validate_in_place()
         elif self.change_id or self.origin or self.acceptance or self.acceptance_history:
@@ -72,11 +74,13 @@ class ActiveMetadata:
             if self.metadata_version == METADATA_VERSION or self.manifest_sha256 or self.revision:
                 raise _invalid("Unapproved metadata cannot carry approval evidence")
             return
-        if self.approval_state not in {"active", "invalidated"}:
+        if self.approval_state not in ("active", "invalidated"):
             raise _invalid(f"Unsupported approval state: {self.approval_state!r}")
         if type(self.approval_model_version) is not int:
             raise _invalid("approval_model_version must be an integer")
-        if not _SHA256.fullmatch(self.manifest_sha256):
+        if not isinstance(self.manifest_sha256, str) or not _SHA256.fullmatch(
+            self.manifest_sha256
+        ):
             raise _invalid("manifest_sha256 must be lowercase SHA-256 hex")
 
     def _validate_in_place(self) -> None:
@@ -86,6 +90,8 @@ class ActiveMetadata:
             "short_name", "created_at", "operation_id"
         }:
             raise _invalid("origin metadata fields are invalid")
+        if not all(isinstance(item, str) for item in self.origin.values()):
+            raise _invalid("origin metadata values must be strings")
         if self.origin["operation_id"] != create_operation_id(
             self.change_id, self.origin["short_name"]
         ):
@@ -94,8 +100,14 @@ class ActiveMetadata:
             not isinstance(self.acceptance, dict) or self.approval_state != "active"
         ):
             raise _invalid("Acceptance requires active approval metadata")
-        if not all(isinstance(item, dict) for item in self.acceptance_history):
-            raise _invalid("acceptance_history entries must be objects")
+        for item in self.acceptance_history:
+            withdrawn = item.get("withdrawn") if isinstance(item, dict) else None
+            if (
+                not isinstance(withdrawn, dict)
+                or not isinstance(item.get("acceptance_id"), str)
+                or not isinstance(withdrawn.get("reason"), str)
+            ):
+                raise _invalid("acceptance_history entries must record a withdrawn acceptance")
 
     @property
     def in_place(self) -> bool:

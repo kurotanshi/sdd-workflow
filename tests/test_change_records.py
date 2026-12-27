@@ -264,7 +264,7 @@ class CreationTests(InPlaceCase):
                 self.author()
                 if approved:
                     self.approve()
-                self.cli("abandon", NAME, "--expected-snapshot", self.digest(), "--summary", "停止")
+                self.cli(*self.abandoning())
                 self.assertEqual(self.status()["change"]["state"], "abandoned")
                 self.cli("doctor")
 

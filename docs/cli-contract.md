@@ -15,8 +15,8 @@ sdd.py [--root PATH] [--json] list --state active
 sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
 sdd.py [--root PATH] [--json] create SHORT_NAME
-sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST]
-sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST]
+sdd.py [--root PATH] [--json] handoff SHORT_NAME [--expected-fingerprint DIGEST] [--use-this-worktree]
+sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME [--confirmed-proposal-sha256 DIGEST --confirmed-tasks-sha256 DIGEST [--confirmed-change-id ID]]
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
 sdd.py [--root PATH] [--json] complete-task SHORT_NAME TASK_NUMBER --expected-task-digest DIGEST --expected-snapshot DIGEST
@@ -27,8 +27,8 @@ sdd.py [--root PATH] [--json] validate-index
 sdd.py [--root PATH] [--json] doctor
 sdd.py [--root PATH] [--json] repair-proposal-format SHORT_NAME [--type TYPE --scope TEXT --acceptance TEXT] [--apply --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST --expected-candidate-proposal-sha256 DIGEST --expected-candidate-tasks-sha256 DIGEST] [--restore-operation OPERATION_ID]
 sdd.py [--root PATH] [--json] repair-archive-record NAME [--terminal-status STATUS --summary TEXT --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST]
-sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run] [--local-closure]
-sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run]
+sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--dry-run] [--local-closure]
+sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH | --staged-summary) [--confirmed-change-id ID] [--dry-run]
 ```
 
 - `--root` is optional. Root resolution is explicit root, Git worktree root, upward search, then fail.
@@ -103,7 +103,9 @@ Data contains the canonical summary fields needed by the Skill: short name, adap
 
 ### `abandon-preflight`
 
-Data contains the same ordered progress fields as `status`, a `working_tree_reverted: false` assertion, and the snapshot manifest with both raw artifact hashes. Task syntax errors move to `warnings` and set `task_counts_reliable: false`; no artifact is repaired.
+Data contains the same ordered progress fields as `status`, a `working_tree_reverted: false` assertion, and the snapshot manifest with both raw artifact hashes. Task syntax errors move to `warnings` and set `task_counts_reliable: false`; no artifact is repaired. `change` identifies the proposal by path, workflow, and `change_id`.
+
+With the `--confirmed-*` values from the preflight the user confirmed, the command compares them and returns `confirmation: matched`, or fails with `ABANDON_CONFIRMATION_STALE`. A proposal that has a `change_id` also requires `--confirmed-change-id`, so a recreated proposal with identical text is not covered by an earlier confirmation. `abandon` checks the same option again before it writes, and fails with the same code when it is missing or names another proposal. An accepted proposal returns `ERROR_ACCEPTANCE_ACTIVE`, and a closed or integrated one `ERROR_INVALID_SOURCE_STATE`; neither can be confirmed.
 
 ### Managed active transitions
 
@@ -132,7 +134,7 @@ when no transition was attempted.
 
 `repair-archive-record` targets one direct archive directory. Without execution flags it is a read-only preflight: data reports identity, terminal-state evidence, missing fields, raw artifact digests, and the same redacted recovery projection. The original evidence-repair flags remain supported for readable records. When `reconstruction_required` is true, apply additionally requires candidate proposal/tasks/metadata digests and the reported `recovery_timestamp`; an existing metadata source also requires `--expected-metadata-sha256`. The staged operation reconstructs registered Markdown or recovery-v1 JSON, keeps the directory and terminal status, writes recovery evidence without a managed `terminal` object, and rebuilds INDEX. It never derives missing semantics, never reruns historical project tests, and never rewrites already-valid Markdown merely because recovery JSON needs repair. Valid managed records are evidence-backed `NO_OP`; an exact reconstruction retry is `ALREADY_APPLIED`.
 
-`archive` and `abandon` accept exactly one summary source. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
+`archive` and `abandon` accept exactly one summary source. `--staged-summary` reuses the summary stored by an interrupted closure of the same proposal and fails with `ERROR_STAGED_SUMMARY_UNAVAILABLE` when there is none. Inline `--summary` rejects CR/LF; `--summary-file` reads at most 65,536 bytes as strict UTF-8, allows multiple lines, and rejects stdin (`-`), empty/whitespace-only content, and NUL. Metadata preserves the decoded source exactly. INDEX display normalizes CRLF/CR to LF, replaces each LF with ` ⏎ `, then applies backslash/pipe escaping.
 
 ## Stable error actions
 
@@ -211,7 +213,7 @@ fields to each readable candidate.
 | `path`, `workflow`, `change_id`, `state` | Identity and derived state: `draft`, `approved`, `accepted`, `completed`, `abandoned`, or `unknown`. `change_id` is null outside `in-place-v2`. |
 | `tracking` | Per-artifact Git tracking evidence and the aggregate `mode`: `tracked`, `ignored`, `untracked`, `tracked_but_ignored`, `mixed`, or `unknown`. Tracked does not mean pushed. |
 | `runtime` | Package-local consistency and required capabilities. `loaded_skill` is always `unknown`: a CLI cannot prove which Skill the host loaded. |
-| `acceptance` | Present while accepted: identity, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
+| `acceptance` | Present while accepted: identity, summary, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
 | `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, and `current_product` |
 | `last_withdrawn_acceptance` | Latest withdrawn ID and reason, or null |
 
@@ -223,16 +225,22 @@ covers the current result.
 Completion is derived on every read and never written. It requires a commit on
 the target's first-parent history whose content equals every accepted path,
 mode, and blob, and which carries no unaccepted product path. When the metadata
-file is tracked, the same acceptance record and proposal snapshot must also be
-on the target. Ancestry, branch names, file lists, and patch similarity are not
-evidence. Anything less stays `pending` with `reasons`:
+file was tracked at acceptance, that same commit must also carry the acceptance
+record, the approval manifest, and the proposal snapshot; untracking a file
+later does not waive this, and removing one from the target after the
+integration does not undo it. Ancestry, branch names, file lists, and patch
+similarity are not evidence. Anything less stays `pending` with `reasons`:
 `accepted_product_not_found`, `unaccepted_changes_in_integration`,
-`acceptance_record_missing_on_target`, `acceptance_record_conflict`,
+`product_and_record_not_integrated_together`,
+`acceptance_record_missing_on_target`, `approval_evidence_missing_on_target`,
+`acceptance_record_conflict`,
 `proposal_snapshot_changed`, `target_ref_unavailable`,
 `base_commit_unavailable`, `target_history_unavailable`, or `git_unavailable`.
 
 The CLI reads local refs without fetching (`remote_freshness: not_verified`).
 A later revert keeps the historical completion with `current_product: changed`.
+Where the revert also restored the proposal's own files, that branch follows those
+files: they again describe approved, undelivered work.
 
 Known conservative results: an accepted file that the target also changed in the
 meantime merges to different content, so the change stays pending. After a
@@ -248,17 +256,31 @@ fetching. Data contains the proposal identity, state, snapshot, progress,
 | Field | Meaning |
 | --- | --- |
 | `last_operation` | Last managed write: `committed`, `staged`, or `unverified`; `task_ordinal` when it was a task completion. A staged write includes `resume`, the exact command and arguments that finish it. |
-| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `none`, or `stop` |
+| `next_step` | `continue_task`, `resume_operation`, `request_approval`, `revise_and_reapprove`, `request_acceptance`, `await_integration`, `rework_acceptance`, `rebuild_index`, `none`, or `stop` |
 | `worktree`, `other_worktrees` | Path, branch, head, and staged, unstaged, untracked, and conflicted paths; linked worktrees holding the same short name |
 | `portability` | Whether another machine could continue from the last fetched upstream, and what is missing |
 | `missing_evidence` | Proposal files that are deleted, or ignored by Git and absent here |
 | `runtime` | Version, Skill hash, and capabilities of the package that answered |
 | `verification`, `writer_activity` | Always `not_recorded` and `not_verified`; the CLI has no such evidence |
-| `fingerprint`, `summary_state` | Identity of the proposal bytes, Git position, and local edits; `current` or `stale` against `--expected-fingerprint` |
+| `fingerprint`, `summary_state` | Identity of the proposal bytes, Git position, and local edits; `current` or `stale` against `--expected-fingerprint`. `proposal_only`: the proposal matches, but without Git nothing shows whether product files changed |
 
 A write is `staged` only when its stored operation identity can be recomputed
-from current bytes. Any error makes `next_step` `stop`, except a changed plan,
-which requires revision.
+from current bytes. `unverified` evidence never offers a retry. Any error makes
+`next_step` `stop`, except a changed plan, which requires revision. `handoff`
+also reports what the next managed write would refuse, so it never recommends a
+command that cannot succeed.
+
+A `legacy` closure that already moved is reported from its archive record.
+Proposal content that exists only in the last fetched upstream, including a
+revision or closure, or completed tasks that exist only in another worktree of the
+same change stops the takeover, because continuing here would repeat that work.
+Another approved scope of the same `change_id`, or a revision opened elsewhere,
+also stops it with the path, branch, and differences in
+`other_worktrees[].approval`. An approval that this branch's own history already
+contains is older and does not count. `--use-this-worktree` records nothing; it
+turns this one error into a warning after the user chose this worktree.
+When this worktree has no `sdd/` or no such proposal, `other_worktrees` still
+names the ones that do.
 
 ### `list --state history`
 
@@ -269,14 +291,24 @@ closed record, an unknown schema, or an unreadable archive makes the command exi
 `1` and names the actual path; other readable rows are still returned. An INDEX
 row without a directory is never reported as closed.
 
+A record edited after its change was integrated, locally or on the target, stays
+completed history: it can never be withdrawn or reopened. Readers report
+`AMBIGUOUS_STATE` until the record is restored from the integrating commit.
+
 ### Additional error actions
 
 | Condition | Code | Action |
 | --- | --- | --- |
 | A recorded write was interrupted before commit (warning) | `OPERATION_STAGED` | `resume_operation` |
 | The project changed after a handoff summary (warning) | `HANDOFF_SUMMARY_STALE` | `use_current_evidence` |
+| Another worktree completed tasks that are open here | `HANDOFF_PROGRESS_ELSEWHERE` | `select_proposal_worktree` |
+| Another worktree holds another approved scope of the same change | `HANDOFF_APPROVAL_DIVERGED` | `select_proposal_worktree` |
+| Without Git, only the proposal still matches a summary (warning) | `HANDOFF_PRODUCT_UNVERIFIED` | `review_product_changes` |
+| The fetched upstream has proposal progress missing here | `HANDOFF_UPSTREAM_PROGRESS` | `review_upstream_progress` |
+| Git exists but cannot report conflicts or changes | `GIT_EVIDENCE_UNREADABLE` | `inspect_git_repository` |
+| No interrupted closure holds a summary | `ERROR_STAGED_SUMMARY_UNAVAILABLE` | `refresh_status` |
 | Proposal evidence is not available in this worktree | `HANDOFF_EVIDENCE_MISSING` | `transfer_proposal_evidence` |
-| The proposal changed after the abandonment preflight the user confirmed | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
+| The proposal changed after the abandonment preflight the user confirmed, or `abandon` does not name its `change_id` | `ABANDON_CONFIRMATION_STALE` | `request_new_confirmation` |
 | The worktree has unmerged paths | `GIT_CONFLICT_UNRESOLVED` | `resolve_git_conflict` |
 | Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
 | Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |

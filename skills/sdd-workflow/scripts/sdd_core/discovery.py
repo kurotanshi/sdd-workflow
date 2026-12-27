@@ -69,6 +69,29 @@ def fixed_root(sdd: Path) -> Path | None:
     return parent
 
 
+def hidden_proposals(sdd: Path) -> tuple[str, ...]:
+    """Names inside sdd/changes while that directory is itself a proposal."""
+
+    parent = sdd / "changes"
+    if parent.is_symlink() or not parent.is_dir() or fixed_root(sdd) is not None:
+        return ()
+    return tuple(
+        item.name for item in sorted(parent.iterdir(), key=lambda item: item.name)
+        if SHORT_NAME_PATTERN.fullmatch(item.name) and has_artifacts(item)
+    )
+
+
+def has_artifacts(directory: Path) -> bool:
+    """A plain empty directory is not a proposal; any workflow artifact is."""
+
+    return directory.is_dir() and not directory.is_symlink() and any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in (
+            "proposal.md", "tasks.md", ".sdd/metadata.json", ".sdd/approval-manifest.json"
+        )
+    )
+
+
 def detect_workflow(directory: Path, *, nested: bool) -> str:
     """Select a workflow generation from stored evidence, never from absence of files.
 
@@ -205,6 +228,12 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
                     f"Both flat and fixed paths exist for {short_name}",
                 )
             directory = fixed
+    hidden = hidden_proposals(sdd)
+    if hidden and short_name in {"changes", *hidden}:
+        raise ProposalPathError(
+            "AMBIGUOUS_STATE", "inspect_project_path",
+            "sdd/changes is both a proposal and a container: " + ", ".join(hidden),
+        )
     if directory.is_symlink():
         raise _symlink_error(directory)
     if not directory.is_dir():
