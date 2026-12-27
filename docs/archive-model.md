@@ -126,3 +126,19 @@ The minimal INDEX row is deterministically rendered from `archive_date`, `short_
   atomic replacements before rebuilding derived INDEX. It never moves the
   record, writes a managed `terminal` object, reopens lifecycle, or executes
   the historical proposal's project tests.
+
+## In-place records
+
+The archive authority and INDEX above apply only to `legacy` proposals.
+
+- `in-place-v1`: local terminal status and matching metadata
+  (`terminal.workflow = in-place-v1`) together establish closure.
+- `in-place-v2` delivered by pull request: an exact acceptance record plus
+  integration evidence on the target branch establishes completion. Nothing is
+  written after the merge; `approved` remains in `proposal.md`.
+- `in-place-v2` abandoned or explicitly closed locally: terminal status and
+  matching `closure` metadata together establish closure. The field is not named
+  `terminal` because v1.3.0 and v1.4.0 act on that name before checking the
+  metadata version.
+
+History reads all layouts. Closed names remain occupied.

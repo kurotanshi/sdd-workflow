@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .active_metadata import ActiveMetadataError, parse_active_metadata
+from .active_metadata import UNAPPROVED, ActiveMetadataError, parse_active_metadata
 from .approval import (
     ApprovalManifestError,
     approval_manifest_sha256,
@@ -17,13 +17,14 @@ from .approval import (
     project_approval_manifest,
 )
 from .archive_index import validate_archive_index
-from .archive_model import load_archive_records
 from .archive_recovery import recovery_action_for_archive_diagnostic
-from .discovery import list_active_proposal_paths
+from .change_record import scan_changes
+from .diagnostics import Severity
+from .git_state import inspect_tracking
 from .managed_state import ManagedStateError, compare_attested_state
 from .parser_v1 import parse_with_schema
 from .parser_v1 import SUPPORTED_SCHEMA_VERSIONS, select_schema_from_document
-from .runtime_discovery import RuntimeDiscoveryError, load_identity
+from .runtime_discovery import RuntimeDiscoveryError, load_identity, validate_handshake
 from .runtime_identity import PACKAGE_ROOT, SKILL_FILE, runtime_handshake
 from .scanner import scan_tasks
 from .version import ENGINE_VERSION, engine_generation
@@ -57,7 +58,12 @@ class DoctorFinding:
 def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
     findings: list[DoctorFinding] = []
     archive_root = project_root / "sdd/archive"
-    archive_scan = load_archive_records(archive_root)
+    scan = scan_changes(project_root)
+    archive_scan = scan.archive
+    findings.extend(
+        DoctorFinding(item.code, item.action, item.path, item.message)
+        for item in scan.diagnostics
+    )
     for diagnostic in archive_scan.diagnostics:
         findings.append(
             DoctorFinding(
@@ -67,7 +73,7 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
                 diagnostic.message,
             )
         )
-    if not archive_scan.diagnostics:
+    if not scan.in_place_only and not archive_scan.diagnostics:
         for difference in validate_archive_index(archive_root, archive_scan.records):
             findings.append(
                 DoctorFinding(
@@ -79,10 +85,12 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
                 )
             )
 
-    active = list_active_proposal_paths(project_root)
     archived_names = {record.short_name for record in archive_scan.records}
-    for paths in active:
-        relative = f"sdd/{paths.directory.name}"
+    for record in scan.records:
+        paths = record.paths
+        if paths is None or (record.closed and record.delivery is None and paths.in_place):
+            continue
+        relative = record.path
         findings.extend(_recovery_state_findings(paths.directory, relative))
         if paths.directory.name in archived_names:
             findings.append(
@@ -95,12 +103,35 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
             )
 
         proposal_bytes = paths.proposal.read_bytes()
+        selection = select_schema_from_document(
+            proposal_bytes.decode("utf-8", errors="strict"), path=f"{relative}/proposal.md"
+        )
+        if selection.diagnostic is not None:
+            findings.append(
+                DoctorFinding(
+                    selection.diagnostic.code,
+                    "use_supported_engine",
+                    selection.diagnostic.path,
+                    selection.diagnostic.message,
+                )
+            )
+            continue
         tasks_bytes = paths.tasks.read_bytes()
         outcome = parse_with_schema(
             short_name=paths.directory.name,
             proposal_text=proposal_bytes.decode("utf-8", errors="strict"),
             task_scan=scan_tasks(tasks_bytes.decode("utf-8", errors="strict")),
         )
+        for diagnostic in outcome.diagnostics:
+            if diagnostic.severity is Severity.ERROR:
+                findings.append(
+                    DoctorFinding(
+                        diagnostic.code,
+                        "fix_artifact_format",
+                        f"{relative}/{diagnostic.path}",
+                        diagnostic.message,
+                    )
+                )
         if outcome.model is None:
             continue
         model = outcome.model
@@ -117,6 +148,12 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
         manifest_path = machine / "approval-manifest.json"
         metadata_path = machine / "metadata.json"
         present = (manifest_path.is_file(), metadata_path.is_file())
+        if (
+            record.metadata is not None
+            and record.metadata.approval_state == UNAPPROVED
+            and present == (False, True)
+        ):
+            continue
         if present == (False, False):
             if model.status == "approved":
                 findings.append(
@@ -232,7 +269,11 @@ def diagnose_project(project_root: Path) -> tuple[DoctorFinding, ...]:
     sdd_root = project_root / "sdd"
     for directory, directory_names, file_names in os.walk(sdd_root, followlinks=False):
         directory_names[:] = sorted(directory_names)
-        for name in sorted(file_names):
+        interrupted = [
+            name for name in directory_names
+            if Path(directory) == sdd_root and name.startswith(".create-")
+        ]
+        for name in sorted(file_names) + interrupted:
             if name.startswith(".") and name.endswith(".tmp"):
                 path = Path(directory) / name
                 findings.append(
@@ -309,6 +350,21 @@ def diagnose_runtime_package() -> tuple[DoctorFinding, ...]:
                 "Installed Skill bytes differ from the runtime identity manifest",
             ),
         )
+    try:
+        validate_handshake(
+            {"output_version": handshake["cli_output_version"], "data": handshake}, identity
+        )
+    except RuntimeDiscoveryError as error:
+        return (DoctorFinding(error.code, error.action, "runtime-package", str(error)),)
+    if identity["required_capabilities"] != handshake["capabilities"]:
+        return (
+            DoctorFinding(
+                "RUNTIME_SKILL_VERSION_SKEW",
+                "reinstall_complete_distribution",
+                "runtime-package",
+                "The runtime identity manifest belongs to another release of these scripts",
+            ),
+        )
     return ()
 
 
@@ -327,17 +383,19 @@ def collect_environment_evidence(
 
     observed_schemas: set[int] = set()
     schema_observation = "known"
-    try:
-        for paths in list_active_proposal_paths(project_root):
-            selection = select_schema_from_document(
-                paths.proposal.read_text(encoding="utf-8"),
-                path=f"sdd/{paths.directory.name}/proposal.md",
-            )
-            if selection.version is None:
-                schema_observation = "unknown"
-            else:
-                observed_schemas.add(selection.version)
-    except (OSError, UnicodeDecodeError):
+    scan = scan_changes(project_root)
+    changes = []
+    for record in scan.records:
+        if record.paths is None:
+            continue
+        if record.schema_version is None:
+            schema_observation = "unknown"
+        else:
+            observed_schemas.add(record.schema_version)
+        changes.append({
+            **record.identity(), "tracking": inspect_tracking(record.paths),
+        })
+    if any(item.severity == "error" for item in scan.diagnostics):
         schema_observation = "unknown"
 
     skew_codes = sorted(
@@ -362,6 +420,7 @@ def collect_environment_evidence(
             "repository_observation": schema_observation,
             "repository_observed_versions": sorted(observed_schemas),
         },
+        "changes": changes,
         "install_path": install_path if install_path is not None else "unknown",
         "package_source": "unknown",
         "discovery_source": "unknown",

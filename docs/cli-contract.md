@@ -12,28 +12,32 @@ sdd.py [--root PATH] [--json] --version
 sdd.py [--root PATH] [--json] validate SHORT_NAME
 sdd.py [--root PATH] [--json] validate --all
 sdd.py [--root PATH] [--json] list --state active
+sdd.py [--root PATH] [--json] list --state history
 sdd.py [--root PATH] [--json] status SHORT_NAME
+sdd.py [--root PATH] [--json] create SHORT_NAME
 sdd.py [--root PATH] [--json] abandon-preflight SHORT_NAME
 sdd.py [--root PATH] [--json] approve SHORT_NAME --expected-snapshot DIGEST [--establish-manifest]
 sdd.py [--root PATH] [--json] begin-revision SHORT_NAME --expected-snapshot DIGEST
 sdd.py [--root PATH] [--json] complete-task SHORT_NAME TASK_NUMBER --expected-task-digest DIGEST --expected-snapshot DIGEST
+sdd.py [--root PATH] [--json] accept SHORT_NAME --expected-snapshot DIGEST --summary TEXT [--target BRANCH] [--supersedes ACCEPTANCE_ID]
+sdd.py [--root PATH] [--json] withdraw-acceptance SHORT_NAME --expected-acceptance ACCEPTANCE_ID --reason TEXT
 sdd.py [--root PATH] [--json] rebuild-index [--directory NAME --summary TEXT]
 sdd.py [--root PATH] [--json] validate-index
 sdd.py [--root PATH] [--json] doctor
 sdd.py [--root PATH] [--json] repair-proposal-format SHORT_NAME [--type TYPE --scope TEXT --acceptance TEXT] [--apply --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST --expected-candidate-proposal-sha256 DIGEST --expected-candidate-tasks-sha256 DIGEST] [--restore-operation OPERATION_ID]
 sdd.py [--root PATH] [--json] repair-archive-record NAME [--terminal-status STATUS --summary TEXT --expected-proposal-sha256 DIGEST --expected-tasks-sha256 DIGEST]
-sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run]
+sdd.py [--root PATH] [--json] archive SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run] [--local-closure]
 sdd.py [--root PATH] [--json] abandon SHORT_NAME --expected-snapshot DIGEST (--summary TEXT | --summary-file PATH) [--dry-run]
 ```
 
 - `--root` is optional. Root resolution is explicit root, Git worktree root, upward search, then fail.
 - `--json` selects the versioned machine envelope. It is global and precedes the command.
 - `validate` requires exactly one of `SHORT_NAME` or `--all`.
-- `list` requires `--state active`; v0.3 defines no other state query.
+- `list` requires `--state active` or `--state history`.
 - `status` and `abandon-preflight` require exactly one short name.
 - No command accepts stdin data or an interactive choice.
 - Full canonical models and a public `parse` command are intentionally absent.
-- Existing proposal status, task completion, metadata, archive location, and INDEX changes use these commands exclusively. Proposal creation and authorized revision prose remain agent-authored.
+- Existing proposal status, task completion, metadata, archive location, and INDEX changes use these commands exclusively. `create` reserves the directory and identity of a new proposal; its Markdown and authorized revision prose remain agent-authored.
 
 ## Exit behavior
 
@@ -152,6 +156,7 @@ when no transition was attempted.
 | Completed research lacks conclusion | `ERROR_RESEARCH_CONCLUSION_REQUIRED` | `complete_research_conclusion` |
 | Parsed status/checkbox/metadata differs from attestation | `OUT_OF_BAND_DRIFT` | `inspect_managed_state_drift` |
 | Matching retry evidence conflicts with current artifacts | `ERROR_TASK_RETRY_CONFLICT` | `inspect_managed_state_drift` |
+| Metadata tracked by Git is not checked out | `ERROR_MACHINE_METADATA_INVALID` | `inspect_machine_metadata` |
 | Approval metadata/Manifest missing or inconsistent | metadata-specific code | `establish_approval_manifest` / `inspect_machine_metadata` |
 | Repair target missing, unsafe, unsupported, or unreadable | `ERROR_RECOVERY_TARGET_INVALID` | `inspect_archive_state` |
 | Repair target already carries managed terminal evidence | `ERROR_RECOVERY_NOT_APPLICABLE` | `inspect_archive_state` |
@@ -162,3 +167,116 @@ when no transition was attempted.
 | Unexpected failure | `ERROR_INTERNAL` | `report_internal_error` |
 
 The CLI may add non-contract `suggested_command` text, but consumers branch on `code` and `action`, never on message prose.
+
+## Workflows and in-place delivery
+
+Every proposal has exactly one workflow, reported as `data.change.workflow`:
+
+| Workflow | Location | Selected by | Closing |
+| --- | --- | --- | --- |
+| `legacy` | `sdd/SHORT_NAME/` | no metadata, or metadata version 1 | `archive` moves the directory and updates INDEX |
+| `in-place-v1` | `sdd/changes/SHORT_NAME/` | the nested path | `archive` closes in place, irreversibly |
+| `in-place-v2` | `sdd/SHORT_NAME/` | `metadata_version: 2` | revocable `accept`, then derived completion |
+
+`create` atomically reserves `sdd/SHORT_NAME/` with a UUIDv4 `change_id`. It
+refuses a name used by any flat, nested, or archived record with
+`ERROR_PROPOSAL_PATH_COLLISION`. While `proposal.md` or `tasks.md` is missing, a
+repeat returns the same identity with `ALREADY_APPLIED`. The directory name and
+identity are immutable. With an explicit `--root` it may create the first `sdd/`.
+
+`accept` requires an approved, fully completed `in-place-v2` proposal, its exact
+snapshot, and committed product results. It records the target ref, merge base,
+head commit, and the mode and blob of every product path changed since that
+base. Everything except the proposal's own four managed artifacts is product.
+Only metadata changes; canonical status stays `approved`. `--target` defaults
+to the recorded default remote branch. Data contains `acceptance_id`,
+`target_ref`, `base_commit`, `head_commit`, and `after_state`.
+
+`withdraw-acceptance` moves the exact named acceptance, with its reason, into
+history. The next `accept` must name that ID with `--supersedes`, so a delayed
+retry cannot restore withdrawn evidence. An integrated acceptance cannot be
+withdrawn.
+
+`archive` on `in-place-v2` requires `--local-closure`, the caller's assertion
+that the user confirmed no pull request will deliver the change. It is refused
+while an acceptance is active.
+
+### `data.change`
+
+`status` adds one `change` object; `list --state active` adds its first four
+fields to each readable candidate.
+
+| Field | Meaning |
+| --- | --- |
+| `path`, `workflow`, `change_id`, `state` | Identity and derived state: `draft`, `approved`, `accepted`, `completed`, `abandoned`, or `unknown`. `change_id` is null outside `in-place-v2`. |
+| `tracking` | Per-artifact Git tracking evidence and the aggregate `mode`: `tracked`, `ignored`, `untracked`, `tracked_but_ignored`, `mixed`, or `unknown`. Tracked does not mean pushed. |
+| `runtime` | Package-local consistency and required capabilities. `loaded_skill` is always `unknown`: a CLI cannot prove which Skill the host loaded. |
+| `acceptance` | Present while accepted: identity, summary, time, head commit, and `candidate` drift from that commit to HEAD and the working tree |
+| `delivery` | Integration evidence: `state` (`pending` or `integrated`), `reasons`, `integrated_commit`, `integrated_on`, `missing_on_target` (proposal files the target lacks), and `current_product` |
+| `last_withdrawn_acceptance` | Latest withdrawn ID and reason, or null |
+
+`status` warns `ACCEPTANCE_CANDIDATE_CHANGED` when accepted evidence no longer
+covers the current result.
+
+### Integration evidence
+
+Completion is derived on every read and never written. It requires a commit on
+the target's first-parent history whose content equals every accepted path,
+mode, and blob. A commit that brings any accepted path or record file to the
+target must not change other files: such a change blocks completion until the
+target has that file as it was just before that commit. When the metadata
+file was tracked at acceptance, that same commit must also carry the acceptance
+record, the approval manifest, and the proposal snapshot; untracking a file
+later does not waive this, and removing one from the target after the
+integration does not undo it. Ancestry, branch names, file lists, and patch
+similarity are not evidence. Anything less stays `pending` with `reasons`:
+`accepted_product_not_found`, `unaccepted_changes_in_integration`,
+`product_and_record_not_integrated_together`,
+`acceptance_record_missing_on_target`, `approval_evidence_missing_on_target`,
+`acceptance_record_conflict`,
+`proposal_snapshot_changed`, `target_ref_unavailable`,
+`base_commit_unavailable`, `target_history_unavailable`, or `git_unavailable`.
+
+The CLI reads local refs without fetching (`remote_freshness: not_verified`).
+A later revert keeps the historical completion with `current_product: changed`.
+Where the revert also restored the proposal's own files, that branch follows those
+files: they again describe approved, undelivered work.
+
+Known conservative results: an accepted file that the target also changed in the
+meantime merges to different content, so the change stays pending. After a
+rebase merge that added an independent commit following acceptance, that commit
+may not be attributable afterwards; `candidate` reports it before the merge.
+
+### `list --state history`
+
+Returns completed and abandoned records from every workflow in
+`data.candidates`: `short_name`, `status`, `summary`, `summary_source`, `path`,
+`closed_on`, `source`, `workflow`, `change_id`, and `schema_version`. A damaged
+closed record, an unknown schema, or an unreadable archive makes the command exit
+`1` and names the actual path; other readable rows are still returned. An INDEX
+row without a directory is never reported as closed.
+
+A record edited after its change was integrated, locally or on the target, stays
+completed history: it can never be withdrawn or reopened. Readers report
+`AMBIGUOUS_STATE` until the record is restored from the integrating commit.
+
+### Additional error actions
+
+| Condition | Code | Action |
+| --- | --- | --- |
+| Name reserved for a container | `ERROR_RESERVED_SHORT_NAME` | `choose_short_name` |
+| Name already used by any record | `ERROR_PROPOSAL_PATH_COLLISION` | `choose_short_name` |
+| Reserved proposal still lacks Markdown | `PROPOSAL_AUTHORING_INCOMPLETE` | `finish_proposal_authoring` |
+| Several directories claim one identity | `CHANGE_ID_CONFLICT` | `inspect_machine_metadata` |
+| Identity belongs to another directory name | `CHANGE_IDENTITY_MISMATCH` | `inspect_machine_metadata` |
+| Metadata names an unknown workflow / acceptance version | `ERROR_UNSUPPORTED_WORKFLOW` / `ERROR_UNSUPPORTED_ACCEPTANCE_VERSION` | `use_supported_engine` |
+| Acceptance command used on another workflow | `ERROR_WORKFLOW_UNSUPPORTED` | `follow_original_workflow` |
+| Product results are not committed | `ERROR_ACCEPTANCE_BASELINE_DIRTY` | `commit_product_changes` |
+| Nothing exists that a target could prove | `ERROR_ACCEPTANCE_BASELINE_EMPTY` | `confirm_local_closure` |
+| No Git repository or shared history | `ERROR_GIT_EVIDENCE_REQUIRED` | `inspect_git_repository` |
+| Target branch missing / invalid | `ERROR_DELIVERY_TARGET_REQUIRED` / `ERROR_DELIVERY_TARGET_INVALID` | `select_delivery_target` |
+| Another acceptance is active | `ERROR_ACCEPTANCE_ACTIVE` | `withdraw_acceptance` |
+| Named acceptance is stale or absent | `ERROR_ACCEPTANCE_MISMATCH` / `ERROR_ACCEPTANCE_NOT_ACTIVE` / `ERROR_ACCEPTANCE_SUPERSEDES_MISMATCH` | `refresh_status` |
+| Acceptance evidence is malformed | `ERROR_ACCEPTANCE_INVALID` | `inspect_machine_metadata` |
+| `in-place-v2` archive without confirmation | `ERROR_LOCAL_CLOSURE_UNCONFIRMED` | `accept_or_confirm_local_closure` |
+| Runtime lacks a required capability | `RUNTIME_CAPABILITY_MISSING` | `install_compatible_runtime` |

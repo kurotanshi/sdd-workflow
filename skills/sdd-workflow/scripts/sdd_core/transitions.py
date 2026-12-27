@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .active_metadata import ActiveMetadata, parse_active_metadata, serialize_active_metadata
+from .active_metadata import UNAPPROVED, ActiveMetadata, parse_active_metadata, serialize_active_metadata
 from .approval import (
     APPROVAL_MODEL_VERSION,
     ApprovalDifference,
+    ApprovalManifestError,
     approval_manifest_sha256,
     compare_approval_manifests,
     parse_approval_manifest,
@@ -18,7 +20,7 @@ from .approval import (
     serialize_approval_manifest,
 )
 from .atomic_write import atomic_replace_bytes
-from .discovery import ProposalPaths
+from .discovery import IN_PLACE_WORKFLOW, ProposalPaths
 from .model import CanonicalProposal
 from .managed_state import (
     compare_attested_state,
@@ -63,6 +65,27 @@ class CompleteTaskValidation:
     metadata: ActiveMetadata
 
 
+def load_in_place_metadata(paths: ProposalPaths) -> ActiveMetadata:
+    """Load v2 metadata and prove that it belongs to this directory."""
+
+    machine = paths.directory / ".sdd"
+    metadata_path = machine / "metadata.json"
+    if machine.is_symlink() or metadata_path.is_symlink() or not metadata_path.is_file():
+        raise TransitionError(
+            "ERROR_MACHINE_METADATA_INVALID",
+            "inspect_machine_metadata",
+            f"Managed proposal metadata is missing or unsafe: {metadata_path}",
+        )
+    metadata = parse_active_metadata(metadata_path.read_bytes())
+    if not metadata.in_place or metadata.origin["short_name"] != paths.directory.name:
+        raise TransitionError(
+            "CHANGE_IDENTITY_MISMATCH",
+            "inspect_machine_metadata",
+            f"Metadata identity belongs to another proposal: {paths.directory}",
+        )
+    return metadata
+
+
 def approve_proposal(
     paths: ProposalPaths,
     model: CanonicalProposal,
@@ -85,13 +108,21 @@ def approve_proposal(
     manifest_sha = approval_manifest_sha256(manifest_bytes)
     operation_kind = "establish-manifest" if establish_manifest else "approve"
     operation_id = _operation_id(operation_kind, expected_snapshot, manifest_sha)
-    metadata = ActiveMetadata(
-        approval_state="active",
-        approval_model_version=APPROVAL_MODEL_VERSION,
-        manifest_sha256=manifest_sha,
-        operation_kind=operation_kind,
-        operation_id=operation_id,
-    )
+    approval = {
+        "approval_state": "active",
+        "approval_model_version": APPROVAL_MODEL_VERSION,
+        "manifest_sha256": manifest_sha,
+        "revision": None,
+    }
+    if paths.workflow == IN_PLACE_WORKFLOW:
+        # Identity and acceptance history survive approval and re-approval.
+        metadata = load_in_place_metadata(paths).successor(
+            operation_kind, operation_id, **approval
+        )
+    else:
+        metadata = ActiveMetadata(
+            operation_kind=operation_kind, operation_id=operation_id, **approval
+        )
     approved_model = model if model.status == "approved" else replace(model, status="approved")
     metadata = replace(metadata, attestation=create_attestation(approved_model, metadata))
     metadata_bytes = serialize_active_metadata(metadata)
@@ -163,6 +194,12 @@ def begin_revision(
             differences,
             metadata_path,
         )
+    if metadata.acceptance is not None:
+        raise TransitionError(
+            "ERROR_ACCEPTANCE_ACTIVE",
+            "withdraw_acceptance",
+            "Withdraw the current acceptance before revising approved scope",
+        )
     _require_expected_snapshot(current_snapshot, expected_snapshot)
     if model.status != "approved":
         raise TransitionError(
@@ -187,12 +224,10 @@ def begin_revision(
         raise _metadata_mismatch("Approval metadata is not active or a matching pending revision")
 
     marker = _revision_marker("pending", expected_snapshot, differences_value)
-    pending = ActiveMetadata(
+    pending = metadata.successor(
+        "begin-revision",
+        operation_id,
         approval_state="invalidated",
-        approval_model_version=metadata.approval_model_version,
-        manifest_sha256=metadata.manifest_sha256,
-        operation_kind="begin-revision",
-        operation_id=operation_id,
         revision=marker,
         attestation=metadata.attestation,
     )
@@ -287,8 +322,10 @@ def complete_task(
     expected_snapshot: str,
     task_number: int,
     expected_task_digest: str,
+    *,
+    before_write: Callable[[], None] | None = None,
 ) -> TransitionResult:
-    operation_id = _complete_task_operation_id(
+    operation_id = complete_task_operation_id(
         expected_snapshot, task_number, expected_task_digest
     )
     retry = _retry_complete_task_if_proven(
@@ -317,19 +354,14 @@ def complete_task(
             "refresh_status",
             f"Task {task_number} is already completed without matching retry evidence",
         )
+    if before_write is not None:
+        before_write()
     after_tasks = tuple(
         replace(item, completed=True) if item.ordinal == task_number else item
         for item in model.tasks
     )
     after_model = replace(model, tasks=after_tasks)
-    metadata = ActiveMetadata(
-        approval_state=validation.metadata.approval_state,
-        approval_model_version=validation.metadata.approval_model_version,
-        manifest_sha256=validation.metadata.manifest_sha256,
-        operation_kind="complete-task",
-        operation_id=operation_id,
-        revision=validation.metadata.revision,
-    )
+    metadata = validation.metadata.successor("complete-task", operation_id)
     metadata = replace(metadata, attestation=create_attestation(after_model, metadata))
     metadata_path = paths.directory / ".sdd/metadata.json"
     atomic_replace_bytes(metadata_path, serialize_active_metadata(metadata))
@@ -513,13 +545,9 @@ def replace_status(data: bytes, expected: str, target: str) -> bytes:
         )
     index = values[0]
     line = lines[index]
-    ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-    prefix_length = len(line) - len(line.lstrip(" \t"))
-    prefix = line[:prefix_length]
-    content = line[prefix_length : len(line) - len(ending) if ending else len(line)]
-    trailing_length = len(content) - len(content.rstrip(" \t"))
-    trailing = content[len(content) - trailing_length :] if trailing_length else ""
-    lines[index] = f"{prefix}{target}{trailing}{ending}"
+    # Every other character stays, so the source bytes can be rebuilt exactly.
+    start = line.index(expected)
+    lines[index] = line[:start] + target + line[start + len(expected):]
     return "".join(lines).encode("utf-8")
 
 
@@ -596,14 +624,7 @@ def _opened_revision_metadata(
     assert metadata.revision is not None
     revision = dict(metadata.revision)
     revision["phase"] = "open"
-    opened = ActiveMetadata(
-        approval_state="invalidated",
-        approval_model_version=metadata.approval_model_version,
-        manifest_sha256=metadata.manifest_sha256,
-        operation_kind="begin-revision",
-        operation_id=metadata.operation_id,
-        revision=revision,
-    )
+    opened = metadata.successor("begin-revision", metadata.operation_id, revision=revision)
     return replace(opened, attestation=create_attestation(model, opened))
 
 
@@ -675,23 +696,50 @@ def _prepare_approval_targets(
     existing = manifest_path.exists() or metadata_path.exists()
     if not existing:
         return
+    if metadata_path.is_file() and not establish_manifest:
+        staged = metadata_path.read_bytes()
+        if (
+            not _same_managed_write(staged, new_metadata_bytes)
+            and parse_active_metadata(staged).approval_state == UNAPPROVED
+        ):
+            # First approval of a managed draft. A manifest left by an interrupted
+            # attempt never took effect, so the current approval replaces it.
+            return
+    if not establish_manifest and not metadata_path.exists():
+        # Metadata is written before the status, so this approval never took effect.
+        # Only the completed tasks it saw still bind the next one.
+        completed = [item for item in model.tasks if item.completed]
+        staged_tasks = (
+            parse_approval_manifest(manifest_path.read_bytes()).tasks if completed else ()
+        )
+        if all(staged_tasks[item.ordinal - 1:item.ordinal] == (item.text,) for item in completed):
+            return
     if not manifest_path.is_file() or not metadata_path.is_file():
         if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
             raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
-        if metadata_path.exists() and metadata_path.read_bytes() != new_metadata_bytes:
+        if metadata_path.exists() and not _same_managed_write(
+            metadata_path.read_bytes(), new_metadata_bytes
+        ):
             raise _metadata_mismatch("Staged metadata does not match this operation")
         return
     if (
         manifest_path.read_bytes() == new_manifest_bytes
-        and metadata_path.read_bytes() == new_metadata_bytes
+        and _same_managed_write(metadata_path.read_bytes(), new_metadata_bytes)
     ):
         return
     if establish_manifest:
         raise _metadata_mismatch("Baseline establishment cannot replace existing metadata")
-    old_manifest_bytes = manifest_path.read_bytes()
     old_metadata = parse_active_metadata(metadata_path.read_bytes())
-    if old_manifest_bytes != new_manifest_bytes:
-        _require_manifest_identity(old_metadata, old_manifest_bytes)
+    if (
+        old_metadata.operation_kind == "approve"
+        and old_metadata.approval_state == "active"
+        and old_metadata.attestation is not None
+    ):
+        # An approval interrupted before its status write, then edited as a draft.
+        # Completed tasks must still equal the ones that attempt recorded.
+        attempted = replace(model, status="approved")
+        if not unauthorized_revision_drift(old_metadata.attestation, attempted, old_metadata):
+            return
     if (
         old_metadata.approval_state != "invalidated"
         or not isinstance(old_metadata.revision, dict)
@@ -709,6 +757,63 @@ def _prepare_approval_targets(
         )
 
 
+def approval_started(paths: ProposalPaths, model: CanonicalProposal) -> bool:
+    """Whether exactly this text already entered an approval, perhaps in an older release."""
+
+    manifest = paths.directory / ".sdd/approval-manifest.json"
+    return manifest.is_file() and not manifest.is_symlink() and manifest.read_bytes() == (
+        serialize_approval_manifest(project_approval_manifest(model))
+    )
+
+
+def _same_managed_write(staged: bytes, expected: bytes) -> bool:
+    """Compare managed facts; the writer version is diagnostic only."""
+
+    if staged == expected:
+        return True
+    values = [parse_active_metadata(item).to_dict() for item in (staged, expected)]
+    for value in values:
+        value.pop("writer")
+    return values[0] == values[1]
+
+
+def pending_revision_proven(
+    paths: ProposalPaths, model: CanonicalProposal, metadata: ActiveMetadata
+) -> bool:
+    """Whether an exact begin-revision retry would accept this staged record."""
+
+    revision = metadata.revision
+    if not isinstance(revision, dict):
+        return False
+    source = str(revision.get("source_snapshot"))
+    try:
+        _, manifest_path, _ = _require_machine_files(paths.directory)
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = parse_approval_manifest(manifest_bytes)
+        _require_manifest_identity(metadata, manifest_bytes)
+        proposal = paths.proposal.read_bytes()
+        if model.status == "draft":
+            proposal = replace_status(proposal, "draft", "approved")
+    except (TransitionError, ApprovalManifestError):
+        return False
+    differences = [
+        item.to_dict() for item in compare_approval_manifests(
+            manifest,
+            project_approval_manifest(
+                model, approval_model_version=manifest.approval_model_version
+            ),
+        )
+    ]
+    return (
+        build_snapshot(proposal, paths.tasks.read_bytes()).snapshot_digest == source
+        and _matching_revision(
+            metadata,
+            _revision_operation_id(source, metadata.manifest_sha256, differences),
+            source, "pending",
+        )
+    )
+
+
 def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:
     payload = json.dumps(
         {
@@ -720,6 +825,10 @@ def _operation_id(kind: str, expected_snapshot: str, manifest_sha: str) -> str:
         separators=(",", ":"),
     ).encode("ascii")
     return hashlib.sha256(payload).hexdigest()
+
+
+def approve_operation_id(expected_snapshot: str, manifest_sha: str) -> str:
+    return _operation_id("approve", expected_snapshot, manifest_sha)
 
 
 def _revision_operation_id(
@@ -741,7 +850,7 @@ def _revision_operation_id(
     return hashlib.sha256(payload).hexdigest()
 
 
-def _complete_task_operation_id(
+def complete_task_operation_id(
     expected_snapshot: str, task_number: int, expected_digest: str
 ) -> str:
     payload = json.dumps(

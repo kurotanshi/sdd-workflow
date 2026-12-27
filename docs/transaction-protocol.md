@@ -99,3 +99,25 @@ private evidence remains for inspection.
 Implementation availability does not activate a Skill path. Until the managed-mutation pilot passes for approve/revision, complete-task, archive, and abandon together, `SKILL.md` remains on its coherent v0.3 script-read/prose-write path.
 
 After activation, proposals carrying v0.4 metadata must use the managed command group. A pre-v0.4 Skill may read compatible Markdown but must not mutate such proposals. Supported rollback is to pin the prior Skill only for proposals with no v0.4 metadata, or first finish/abandon managed in-flight proposals under the current engine. Deleting metadata is not downgrade, recovery, or proof of a prose-era state.
+
+## In-place transitions
+
+`create` writes metadata inside a private staging directory
+(`sdd/.create-SHORT_NAME.*.tmp`) and renames it into place. The rename is the
+commit point, so a directory is never visible without its identity. A leftover
+staging directory has no authority; `doctor` reports it.
+
+`accept` and `withdraw-acceptance` each replace only `.sdd/metadata.json`; that
+replacement is the commit point. The acceptance ID is derived from the snapshot,
+summary, target, commits, accepted content, and superseded ID. An identical
+request returns `ALREADY_APPLIED` while the accepted result is unchanged.
+
+For `in-place-v1` closure and for `in-place-v2` abandonment or local closure,
+stage closing metadata before replacing proposal status. Status replacement
+commits closure. There is no move or INDEX write. Only an exact retry matching
+the reconstructed source snapshot, operation, destination and summary can
+resume a staged write or report `ALREADY_APPLIED`. `--dry-run` never finishes an
+interrupted closure; it reports `OPERATION_STAGED` or `AMBIGUOUS_STATE`. An
+approval interrupted under v1.3.0 or later can be finished here; only the
+recorded writer version may differ. A draft edited after such an interruption is
+approved anew: an approval takes effect only with the status write.

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+from .active_metadata import (
+    IN_PLACE_METADATA_VERSION,
+    IN_PLACE_WORKFLOW,
+    METADATA_VERSION,
+)
 
 
 class RootSource(str, Enum):
@@ -30,6 +37,8 @@ class ProjectDiscoveryError(RuntimeError):
 
 
 SHORT_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+LEGACY_WORKFLOW = "legacy"
+NESTED_WORKFLOW = "in-place-v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +48,83 @@ class ProposalPaths:
     directory: Path
     proposal: Path
     tasks: Path
+    workflow: str = LEGACY_WORKFLOW
+
+    @property
+    def in_place(self) -> bool:
+        return self.workflow != LEGACY_WORKFLOW
+
+    @property
+    def relative(self) -> str:
+        return self.directory.relative_to(self.project_root).as_posix()
+
+
+def fixed_root(sdd: Path) -> Path | None:
+    """An existing flat proposal named changes retains its old meaning."""
+    parent = sdd / "changes"
+    if parent.is_symlink():
+        raise _symlink_error(parent)
+    if not parent.is_dir() or any((parent / name).exists() for name in ("proposal.md", "tasks.md", ".sdd")):
+        return None
+    return parent
+
+
+def hidden_proposals(sdd: Path) -> tuple[str, ...]:
+    """Names inside sdd/changes while that directory is itself a proposal."""
+
+    parent = sdd / "changes"
+    if parent.is_symlink() or not parent.is_dir() or fixed_root(sdd) is not None:
+        return ()
+    return tuple(
+        item.name for item in sorted(parent.iterdir(), key=lambda item: item.name)
+        if SHORT_NAME_PATTERN.fullmatch(item.name) and has_artifacts(item)
+    )
+
+
+def has_artifacts(directory: Path) -> bool:
+    """A plain empty directory is not a proposal; any workflow artifact is."""
+
+    return directory.is_dir() and not directory.is_symlink() and any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in (
+            "proposal.md", "tasks.md", ".sdd/metadata.json", ".sdd/approval-manifest.json"
+        )
+    )
+
+
+def detect_workflow(directory: Path, *, nested: bool) -> str:
+    """Select a workflow generation from stored evidence, never from absence of files.
+
+    Unreadable or versionless metadata keeps its historical (path-based) meaning;
+    the owning command still validates it and fails closed.
+    """
+
+    default = NESTED_WORKFLOW if nested else LEGACY_WORKFLOW
+    metadata = directory / ".sdd/metadata.json"
+    if metadata.parent.is_symlink() or metadata.is_symlink() or not metadata.is_file():
+        return default
+    try:
+        value = json.loads(metadata.read_bytes())
+    except (OSError, ValueError):
+        return default
+    if not isinstance(value, dict) or "metadata_version" not in value:
+        return default
+    version = value["metadata_version"]
+    if version == METADATA_VERSION and type(version) is int:
+        return default
+    if version != IN_PLACE_METADATA_VERSION or type(version) is not int:
+        raise ProposalPathError(
+            "ERROR_UNSUPPORTED_METADATA_VERSION",
+            "use_supported_engine",
+            f"Unsupported metadata version {version!r}: {metadata}",
+        )
+    if nested:
+        raise ProposalPathError(
+            "AMBIGUOUS_STATE",
+            "inspect_machine_metadata",
+            f"Version 2 metadata is not valid under sdd/changes/: {metadata}",
+        )
+    return IN_PLACE_WORKFLOW
 
 
 class ProposalPathError(RuntimeError):
@@ -130,6 +216,24 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
         raise _outside_error(sdd)
 
     directory = sdd / short_name
+    parent = fixed_root(sdd)
+    if parent is not None:
+        fixed = parent / short_name
+        if fixed.is_symlink():
+            raise _symlink_error(fixed)
+        if fixed.is_dir():
+            if directory.exists() or directory.is_symlink():
+                raise ProposalPathError(
+                    "AMBIGUOUS_STATE", "inspect_archive_state",
+                    f"Both flat and fixed paths exist for {short_name}",
+                )
+            directory = fixed
+    hidden = hidden_proposals(sdd)
+    if hidden and short_name in {"changes", *hidden}:
+        raise ProposalPathError(
+            "AMBIGUOUS_STATE", "inspect_project_path",
+            "sdd/changes is both a proposal and a container: " + ", ".join(hidden),
+        )
     if directory.is_symlink():
         raise _symlink_error(directory)
     if not directory.is_dir():
@@ -164,10 +268,11 @@ def resolve_proposal_paths(project_root: str | Path, short_name: str) -> Proposa
         directory=directory_resolved,
         proposal=artifacts[0],
         tasks=artifacts[1],
+        workflow=detect_workflow(directory_resolved, nested=directory.parent != sdd),
     )
 
 
-def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
+def list_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
     """Return safe complete candidates in lexical short-name order."""
 
     try:
@@ -189,8 +294,12 @@ def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths,
         )
 
     candidates: list[ProposalPaths] = []
-    for child in sorted(sdd.iterdir(), key=lambda item: item.name):
-        if child.name == "archive" or not SHORT_NAME_PATTERN.fullmatch(child.name):
+    parent = fixed_root(sdd)
+    children = list(sdd.iterdir())
+    if parent is not None:
+        children.extend(parent.iterdir())
+    for child in sorted(children, key=lambda item: item.name):
+        if child == sdd / "archive" or not SHORT_NAME_PATTERN.fullmatch(child.name):
             continue
         if child.is_symlink():
             raise _symlink_error(child)
@@ -206,6 +315,12 @@ def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths,
             continue
         candidates.append(resolve_proposal_paths(root, child.name))
     return tuple(candidates)
+
+
+def list_active_proposal_paths(project_root: str | Path) -> tuple[ProposalPaths, ...]:
+    from .terminal_transitions import fixed_record
+
+    return tuple(paths for paths in list_proposal_paths(project_root) if not fixed_record(paths))
 
 
 def _require_project_root(candidate: Path, *, label: str) -> Path:

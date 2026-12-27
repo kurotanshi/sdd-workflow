@@ -2,6 +2,25 @@
 
 本專案的所有重要變更都記錄在此檔。格式參考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
+## Unreleased
+
+### Added
+- 新提案由 `create` 建立於 `sdd/<short-name>/`，帶有不可變的識別碼，全程不搬目錄，也不寫共用 INDEX。
+- 新增可撤回的驗收：`accept` 記錄已驗收的成果，`withdraw-acceptance` 可在同一張 PR 退回修正。合併後由目標分支內容唯讀判定完成，不需要額外的歸檔 commit 或 PR。
+- 沒有 PR 時，經使用者明確確認可用 `archive --local-closure` 在本機結案。
+- 新增 `list --state history`，一次列出新舊各種格式的已結案紀錄。`status` 與 `list` 附加提案識別、Git 追蹤狀態與整合證據。
+
+### Fixed
+- 已結案紀錄缺少檔案或使用未知 Schema 時，`list --state history` 與 `doctor` 會指出實際路徑並回報失敗，不再顯示為沒有歷史。
+- v1.3.0 或 v1.4.0 核准到一半中斷時，可由新版接續完成。
+- 歸檔或放棄中斷後，`--dry-run` 不再把它寫完；換到沒有 `sdd/archive/` 的工作目錄也能接續。
+- 狀態行帶有全形空白時，結案後的紀錄仍可讀取；修訂中增減任務的草稿也可以放棄。
+- 歸檔目錄的內容在結案後被改動時，重試不再回報為已完成。
+
+### Migration
+- 既有提案、歸檔與 INDEX 不會被轉換，舊提案沿用原本的歸檔方式。Markdown Schema 與 JSON output v1 維持不變。
+- v1.3.0 與 v1.4.0 會拒絕寫入新格式提案，但可能把已驗收或已完成的項目列為進行中。請更新所有 Agent 的完整套件後再建立新提案，步驟見 `docs/compatibility.md`。
+
 ## v1.4.0 — 2026-09-03
 
 ### Added

@@ -16,7 +16,10 @@
     "repair-archive-record",
     "repair-proposal-format",
     "archive",
-    "abandon"
+    "abandon",
+    "create",
+    "accept",
+    "withdraw-acceptance"
   ],
   "cases": [
     {
@@ -58,6 +61,32 @@
             "情境：task order and completion state remain stable"
           ],
           "adapter": "v1",
+          "change": {
+            "change_id": null,
+            "path": "sdd/valid-simple",
+            "runtime": {
+              "loaded_skill": "unknown",
+              "package": "consistent",
+              "required_capabilities": [
+                "managed-transitions-v1",
+                "terminal-transitions-v1"
+              ],
+              "supported": true
+            },
+            "state": "draft",
+            "tracking": {
+              "files": {
+                "proposal.md": "unknown",
+                "tasks.md": "unknown"
+              },
+              "missing_locally": [],
+              "mode": "unknown",
+              "not_in_git": [],
+              "remote": "unknown",
+              "uncommitted": []
+            },
+            "workflow": "legacy"
+          },
           "change_type": "新功能",
           "completed_count": 1,
           "mutation_safe": true,

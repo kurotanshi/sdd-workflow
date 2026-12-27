@@ -33,7 +33,7 @@ For stateful or external effects, use `## 要改什麼`, tasks, and acceptance t
 
 ## Artifact contract
 
-1. Choose a unique lowercase English hyphen-case short name. Never overwrite `sdd/<short-name>/`; ask whether to revise it or choose another name.
+1. Choose a unique lowercase English hyphen-case short name. Reserve it with the CLI `create` command, which writes `sdd/<short-name>/` with its immutable identity and refuses every used name. Then write only `proposal.md` and `tasks.md` there. Repeating `create` after an interruption returns the same identity; on a collision, revise the named proposal or choose another name with the user. Keep existing proposals in their original layout, and leave a draft without machine metadata as it is.
 2. Classify the change as exactly one of `新功能`, `修 bug`, `重構`, `維運`, `文件`, or `研究`. Research asks a bounded evidence question and follows the normal lifecycle.
 3. Create `proposal.md` as Schema v2 beginning at byte zero:
 

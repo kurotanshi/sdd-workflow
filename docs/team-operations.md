@@ -28,7 +28,15 @@ Resolve source-control conflicts before continuing proposal mutation. If two
 worktrees contain different state for the same short name, stop and decide
 which history is authoritative; do not combine their metadata.
 
-Archive directories contain completed or abandoned proposal records.
+New proposals stay in their directory and never touch a shared index. Keep the
+acceptance record in the same pull request as the product change. After the
+merge no archive commit or pull request is needed; run `status` against an
+up-to-date target branch to see the derived completion. If review requires a
+change, withdraw the acceptance, fix it in the same pull request, and accept the
+new result. If proposal files are ignored by Git, only the original machine has
+the acceptance record.
+
+Only `legacy` proposals move when they close; `sdd/changes/` proposals close in place. Archive directories contain completed or abandoned proposal records.
 `INDEX.md` is derived. If it is stale, preserve the archive directories and
 let the bundled diagnostics validate and rebuild the index. Never append or merge index rows manually.
 

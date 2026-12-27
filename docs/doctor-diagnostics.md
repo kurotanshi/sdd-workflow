@@ -19,6 +19,19 @@ Status: v0.4 Proposal C contract
 | `ENGINE_VERSION_UNKNOWN` | Metadata writer is not strict `MAJOR.MINOR.PATCH` SemVer. | Which engine wrote it or whether its format is unsupported. | `inspect_engine_version` |
 | `RUNTIME_SKILL_VERSION_SKEW` | The installed `SKILL.md` SHA-256 differs from the value fixed by the package identity manifest. | Which file was replaced, who replaced it, or whether either file should win. | `reinstall_complete_distribution` |
 
+In-place records add these observations. Each names the actual path.
+
+| Code | Required evidence | What it does not claim | Stable action |
+| --- | --- | --- | --- |
+| `ERROR_ARTIFACT_MISSING` | Workflow artifacts exist but `proposal.md` or `tasks.md` does not. | Who removed it, or what it contained. | `inspect_machine_metadata` / `create_or_select_proposal` |
+| `ERROR_UNSUPPORTED_SCHEMA_VERSION` | The proposal declares a schema this engine does not support. | That the proposal is damaged. | `use_supported_engine` |
+| `PROPOSAL_AUTHORING_INCOMPLETE` | A reserved identity has no complete Markdown yet. | That authoring was abandoned. | `finish_proposal_authoring` |
+| `CHANGE_ID_CONFLICT` | More than one directory claims the same identity. | Which copy is the original. | `inspect_machine_metadata` |
+
+A project that contains only in-place records does not need `sdd/archive/` or
+INDEX. `data.environment.changes` lists each record with its workflow, state, and
+Git tracking evidence.
+
 More specific evidence-based codes (`ACTIVE_ARCHIVE_COLLISION`, `STATUS_LOCATION_MISMATCH`, Manifest identity/semantic mismatch, unsupported version) take precedence over a generic unknown label when their predicates are proven.
 
 ## Manual remediation

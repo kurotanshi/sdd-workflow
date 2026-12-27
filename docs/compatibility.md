@@ -51,6 +51,10 @@ Discovery failures stop before project mutation:
 
 See [`install-methods.md`](./install-methods.md) for user-facing package paths.
 
+Every managed write, including `create`, `rebuild-index`, and legacy proposals,
+checks the installed package first and changes nothing when it is inconsistent.
+Read-only commands, including `--dry-run` and repair preflight, keep working.
+
 ## Artifact handling
 
 Read compatibility does not imply mutation compatibility. Unknown proposal
@@ -104,3 +108,82 @@ Include the Skill release, proposal schema when known, JSON output version,
 Agent host, OS, Python version, installed path, command, stable error
 code/action, and reviewed diagnostic output. Do not attach proprietary
 proposal content, machine metadata, or full transcripts by default.
+
+## Workflow compatibility
+
+Markdown schema v2 and JSON output v1 are unchanged. The workflow is a separate
+axis, recorded in machine metadata.
+
+| Existing data | Read | Continue | Upgrade | Refused writes |
+| --- | --- | --- | --- | --- |
+| `legacy` active (schema v1/v2, metadata absent or v1) | yes | yes, with the original archive move | never automatic | readable legacy formats keep `ERROR_LEGACY_MUTATION_UNSUPPORTED` |
+| `legacy` archive and INDEX | yes, byte-preserving | closed | none | all lifecycle changes |
+| `in-place-v1` under `sdd/changes/` | yes | yes, closes in place | never automatic | `create` of the same short name |
+| `in-place-v2` with `metadata_version: 2` | yes | yes | not applicable | version 1.3.0 and 1.4.0 commands; see below |
+| Unknown schema, metadata, workflow, or acceptance version | path and typed error | no | install a supporting package | all |
+
+A draft without machine metadata is always `legacy`. A legacy proposal named
+`changes` stays accessible; if that directory also contains proposals, commands
+report `AMBIGUOUS_STATE` instead of choosing.
+
+### Older installed versions
+
+Installing a new package does not change an older CLI already installed for
+another Agent. `tests/test_release_interop.py` runs the published v1.3.0 and
+v1.4.0 packages against eleven `in-place-v2` states and eight write commands:
+every write is refused and every byte and directory entry stays the same.
+Reading is not equally safe:
+
+- both versions may list an accepted or completed `in-place-v2` proposal as
+  active, and may report a draft's `status` as successful;
+- both versions do not see `sdd/changes/` at all and may report that no
+  proposal exists.
+
+A listing or a successful `status` from an older version is therefore not proof
+that it may continue the work. The refusal covers CLI writes; it cannot stop an
+Agent from editing files by hand.
+
+### Upgrade order
+
+1. Stop SDD writes in every Agent that uses the project.
+2. Replace the complete package for each Agent, then start a new session.
+3. In each Agent run the package-local `discover-runtime.py` and `doctor`.
+   Compare the reported package path, version, and capabilities. The CLI proves
+   its own package only; which Skill text the host loaded stays `unknown`.
+4. Run `list --state active` and `list --state history` and compare both results
+   between Agents before resuming. Projects that cannot upgrade every Agent
+   should not create new proposals until they can.
+
+Before a downgrade, run both lists with the current version and record the
+`in-place-v1` and `in-place-v2` entries. The older version cannot continue them:
+finish or abandon them first, or keep one compatible package available. Never
+delete metadata to make an older version accept a proposal.
+
+Keep `.sdd/` checked out in every worktree, including sparse ones. Without
+`.sdd/metadata.json` an older version sees an ordinary draft and can approve it
+under its own rules, which drops the `change_id`. The current version refuses to
+change a proposal whose metadata Git tracks but the worktree lacks.
+
+### Tools that scan directories or INDEX
+
+New proposals never enter `sdd/archive/` or `INDEX.md`. Replace directory or
+INDEX scans with the two lists, and treat a nonzero exit as incomplete data:
+
+```sh
+python3 "$SKILL_DIR/scripts/sdd.py" --root . --json list --state active > active.json
+python3 "$SKILL_DIR/scripts/sdd.py" --root . --json list --state history > history.json
+python3 - <<'PY'
+import json
+for name in ("active", "history"):
+    result = json.load(open(f"{name}.json", encoding="utf-8"))
+    for row in result["data"]["candidates"]:
+        change = row.get("change", row)
+        print(name, row["short_name"], change["workflow"], change["path"], row.get("summary_source"))
+    for error in result["errors"]:
+        print("incomplete:", error["code"], error.get("path"))
+PY
+```
+
+A CI job that verifies integration needs the target branch history back to the
+merge base, for example `fetch-depth: 0`. Shallow history reports `pending`,
+not failure.

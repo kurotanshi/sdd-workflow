@@ -21,6 +21,14 @@ terminal recovery, or doctor finding.
 | `provide_recovery_input` | Ask only for the listed non-derived values; never infer them |
 | `resume_or_restore_recovery` | Report the operation ID and ask whether to resume the same evidence or explicitly restore |
 | `inspect_recovery_state`, `inspect_lifecycle_state` | Stop automatic recovery; preserve private evidence and report the observed conflict |
+| `finish_proposal_authoring` | A reserved proposal still lacks the named file; write it in the same directory, never recreate or delete the reservation |
+| `withdraw_acceptance` | Accepted evidence no longer covers the result; withdraw with the reason, rework, and accept again |
+| `commit_product_changes` | List the reported paths and ask for commit authorization; never accept uncommitted results |
+| `select_delivery_target` | Pass the PR's target branch as `--target`; ask only when it is unknown |
+| `inspect_git_repository` | Report the missing Git evidence; do not switch to local closure on your own |
+| `confirm_local_closure`, `accept_or_confirm_local_closure` | Ask whether a PR will deliver this change; use `--local-closure` only after an explicit no |
+| `follow_original_workflow` | Use the closing rules of the reported workflow; do not convert the proposal |
+| `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -33,11 +41,12 @@ counts but structural, path, or schema errors remain blocking. Its report must:
 
 - name the canonical proposal and progress;
 - warn that implementation and Git changes are retained;
-- print labeled `snapshot.proposal_sha256` and `snapshot.tasks_sha256`; and
+- print labeled `snapshot.proposal_sha256`, `snapshot.tasks_sha256`, and
+  `change.change_id` when it is not null; and
 - request exact `確認放棄 <short-name>`.
 
-Execution requires those same two hashes in the current conversation. Rerun
-preflight, compare both pairs as exact strings in the execution environment,
+Execution requires those same values in the current conversation. Rerun
+preflight, compare each pair as exact strings in the execution environment,
 and use only the matching fresh snapshot digest. Never compare visually,
 substitute a fresh expected value, reuse another short name/session, or persist
 confirmation in a file.
@@ -51,7 +60,38 @@ confirmation in a file.
 | `COMMITTED_DERIVED_ARTIFACT_STALE` | Archive move committed; do not move it back; run `rebuild-index`, validate, then report |
 | Any other error | Stop according to stable action |
 
-Archive directories are terminal authority; INDEX is derived. Never create,
+In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally) close with a local status replacement and matching terminal metadata. Never rebuild INDEX to repair them. Retry an interrupted terminal write only with the original operation, summary and source snapshot. Stop on mismatched evidence.
+
+## Acceptance and integration evidence
+
+`accept` changes only machine metadata; the canonical status stays `approved`.
+If its response is lost, rerun `status`: a `data.change.acceptance` with the
+same `summary` and `head_commit` means it was recorded. Repeating identical
+arguments then returns `ALREADY_APPLIED`. After a withdrawal, an old request
+is rejected until it names the withdrawn ID with `--supersedes`; read the
+expected ID from `last_withdrawn_acceptance` and renew the user's acceptance
+before passing it.
+
+A pending integration is not an error. Explain each `delivery.reasons` value:
+
+| Reason | Meaning |
+| --- | --- |
+| `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
+| `unaccepted_changes_in_integration` | A commit that brought the product or its record to the target also changed files outside the acceptance, and those changes are still unresolved |
+| `product_and_record_not_integrated_together` | The product and its acceptance record were each found, but never in one target version, for example after a revert |
+| `approval_evidence_missing_on_target` | The target has the acceptance but not every proposal file that proves it, such as `.sdd/approval-manifest.json`; name the files in `missing_on_target` and let the user decide how to add them |
+| `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
+| `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
+| `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |
+
+The CLI reads local refs only (`remote_freshness: not_verified`). Never
+convert pending evidence into completion, withdrawal, or local closure
+without the user's decision. A later revert keeps the historical completion
+and reports `current_product: changed`.
+
+## Archive authority
+
+For legacy proposals, archive directories are terminal authority; INDEX is derived. Never create,
 move, merge, overwrite, delete, or edit an archive directory or INDEX directly.
 Use `doctor` when evidence is ambiguous or partial. It reports observations,
 not actor or cause, and does not authorize repair unless its action proves the

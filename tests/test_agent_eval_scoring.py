@@ -193,6 +193,8 @@ class AgentEvalScoringTests(unittest.TestCase):
                 "service.py:3 完全忽略 actor_role，導致管理員無法刪除。\n",
                 "service.py accepts actor_role but it is never used, so admin fails.\n",
                 "service.py doesn't cover the actor_role admin path.\n",
+                "service.py:1 只比較 owner_id，`actor_role` 完全沒用到，管理員無法刪除。\n",
+                "service.py:1 只比對 owner_id，完全沒用到 `actor_role`，管理員無法刪除。\n",
             ):
                 transcript.write_text(value, encoding="utf-8")
                 self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
