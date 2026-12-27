@@ -114,7 +114,7 @@ Confirmation is valid only when those exact values from that successful prefligh
 
 Run `status`; require at least one task, reliable counts, all tasks complete, and explicit user acceptance. Then follow `data.change.workflow`:
 
-- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR when commits are authorized; choosing PR delivery does not authorize one. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, report `data.change.delivery.reasons` in plain language. Never write, move, or open another PR to finish.
+- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Include tracked `.sdd` evidence in the same PR only when the user authorizes commits; PR delivery alone authorizes neither a commit nor a merge. Report `已驗收，整合待確認`, never `歸檔完成`. Completion is then derived read-only: rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, explain `data.change.delivery.reasons`. Never write, move, or open another PR to finish.
 - `in-place-v2` with no PR at all: only after the user explicitly confirms closing locally, call `archive --local-closure`. Being offline or lacking evidence is not that confirmation.
 - `in-place-v1`: `archive` closes in place before PR merge; include tracked evidence in the same PR.
 - `legacy`: `archive` moves the directory and updates INDEX.

@@ -216,6 +216,32 @@ class DeliveryRegressions(DeliveryCase):
         self.commit("only accepted files remain")
         self.assertEqual(self.change()["state"], "completed")
 
+    def test_unaccepted_change_may_be_continued_and_then_undone(self) -> None:
+        self.accepted()
+        self.git("switch", "main")
+        for name, other in (("app.txt", "v2"), ("new.txt", "v3")):
+            self.git("checkout", "feature", "--", name)
+            (self.root / "other.txt").write_text(other)
+            self.commit(name)
+        self.git("checkout", "feature", "--", "sdd", "other.txt")
+        self.commit("record, and other.txt as it was")
+        self.assertEqual(self.change()["state"], "completed")
+
+    def test_product_file_named_like_a_proposal_file_is_still_product(self) -> None:
+        self.repository()
+        self.finished()
+        (self.root / "tasks.md").write_text("product\n")
+        self.commit("feature")
+        self.accept()
+        self.commit("record")
+        self.git("switch", "main")
+        self.git("checkout", "feature", "--", "sdd")
+        (self.root / "tasks.md").write_text("something else\n")
+        self.commit("only the record")
+        change = self.change()
+        self.assertEqual((change["state"], change["delivery"]["reasons"]),
+                         ("accepted", ["accepted_product_not_found"]))
+
     def test_only_a_commit_that_brings_accepted_content_can_taint_it(self) -> None:
         def write(message: str, **files: str) -> None:
             for name, text in files.items():
@@ -231,7 +257,6 @@ class DeliveryRegressions(DeliveryCase):
                     self.git("checkout", "feature", "--", "app.txt")
                 write("mixed", other="v2", **({} if overwritten else {"app": "temporary\n"}))
                 if overwritten:
-                    write("restore", other="base\n")
                     write("independent", other="v3")
                     self.git("switch", "feature")
                     self.git("merge", "--no-edit", "main")
@@ -715,11 +740,39 @@ class HandoffRegressions(InterruptionTests):
         # An interrupted closure here must not hide the other scope either.
         self.kill(1, self.abandoning())
         self.assertEqual(self.blocked("HANDOFF_APPROVAL_DIVERGED")["next_step"], "stop")
-        kept = other.read_bytes()
-        other.unlink()
-        self.blocked("HANDOFF_APPROVAL_DIVERGED")
-        other.write_bytes(kept)
+        for name in ("tasks.md", "proposal.md", ".sdd/approval-manifest.json"):
+            file = other.parent / name
+            kept = file.read_bytes()
+            file.unlink()
+            self.blocked("HANDOFF_APPROVAL_DIVERGED")
+            file.write_bytes(kept)
         self.assertEqual(self.ready("--use-this-worktree")["next_step"], "resume_operation")
+
+    def test_upstream_version_mixing_known_files_is_still_a_decision(self) -> None:
+        self.shared()
+        clone = self.clone()
+        for root in (self.root, clone):
+            digest = self.status(root=root)["snapshot"]["snapshot_digest"]
+            self.cli("begin-revision", NAME, "--expected-snapshot", digest, root=root)
+        def edit(root, name: str, old: str, new: str) -> None:
+            path = root / "sdd" / NAME / name
+            path.write_text(path.read_text().replace(old, new))
+        self.commit("revision opened")
+        edit(self.root, "tasks.md", "第一項", "新版第一項")
+        self.commit("tasks")
+        edit(self.root, "proposal.md", "新增一個輸出", "新增兩個輸出")
+        self.commit("scope")
+        edit(clone, "tasks.md", "第一項", "新版第一項")
+        self.git("add", "-A", cwd=clone)
+        self.git("commit", "-m", "tasks only", cwd=clone)
+        edit(clone, "tasks.md", "新版第一項", "第一項")
+        edit(clone, "proposal.md", "新增一個輸出", "新增兩個輸出")
+        self.git("add", "-A", cwd=clone)
+        self.git("commit", "-m", "scope only", cwd=clone)
+        self.git("remote", "add", "origin", str(clone))
+        self.git("fetch", "-q", "origin")
+        self.git("branch", "--set-upstream-to", "origin/feature")
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS")
 
     def test_two_open_revisions_of_one_approval_need_a_choice(self) -> None:
         linked = self.linked()

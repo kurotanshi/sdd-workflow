@@ -365,8 +365,9 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
         if theirs[proposal].oid is None:
             shared = repository.text("merge-base", "HEAD", "@{upstream}")
             return repository.entries(shared, [proposal])[proposal].oid is not None
-        known = repository.history_blobs("HEAD", names)
-        return any(item.oid and item.oid not in known for item in theirs.values())
+        return not repository.had_together(
+            "HEAD", {path: item.oid for path, item in theirs.items()}
+        )
     except (GitEvidenceError, ValueError):
         return False
 
@@ -417,10 +418,13 @@ def approval_elsewhere(
     for item in worktrees:
         directory = Path(item["path"]) / prefix / item["proposal"]
         other = _approval(directory)
-        if other is None or other[0].change_id != change_id or other[1] is None:
+        if (
+            other is None or other[0].change_id != change_id
+            or other[0].approval_state == UNAPPROVED
+        ):
             continue
         revising = other[0].approval_state == "invalidated"
-        same = own is not None and own[1] == other[1]
+        same = own is not None and other[1] is not None and own[1] == other[1]
         if same and not revising:
             continue
         # The approval an open revision left is older, so only its current text
@@ -435,7 +439,7 @@ def approval_elsewhere(
             for name in names
         ) or _known_version(repository, paths, directory, names):
             continue
-        differences = [] if same or own is None or own[1] is None else [
+        differences = [] if same or own is None or own[1] is None or other[1] is None else [
             difference.to_dict() for difference in compare_approval_manifests(
                 parse_approval_manifest(own[1]), parse_approval_manifest(other[1])
             )
@@ -466,7 +470,10 @@ def _approval(directory: Path) -> tuple[ActiveMetadata, bytes | None] | None:
     try:
         metadata = parse_active_metadata((directory / ".sdd/metadata.json").read_bytes())
         manifest = directory / ".sdd/approval-manifest.json"
-        raw = manifest.read_bytes() if metadata.approval_state != UNAPPROVED else None
+        # A partial checkout may lack the manifest; its state still counts.
+        raw = manifest.read_bytes() if (
+            metadata.approval_state != UNAPPROVED and manifest.is_file()
+        ) else None
         if raw is not None:
             parse_approval_manifest(raw)
     except (OSError, ValueError):
@@ -492,7 +499,8 @@ def other_worktrees(project_root: Path, short_name: str) -> list[dict[str, Any]]
         if not fields.get("worktree") or top.resolve() == repository.top:
             continue
         for relative in (f"sdd/{short_name}", f"sdd/changes/{short_name}"):
-            if os.path.lexists(top / prefix / relative / "proposal.md"):
+            if any(os.path.lexists(top / prefix / relative / name)
+                   for name in ("proposal.md", ".sdd/metadata.json")):
                 found.append({
                     "path": str(top),
                     "branch": fields.get("branch", "").removeprefix("refs/heads/") or None,
