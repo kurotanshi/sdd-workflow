@@ -159,6 +159,11 @@ Before a downgrade, run both lists with the current version and record the
 finish or abandon them first, or keep one compatible package available. Never
 delete metadata to make an older version accept a proposal.
 
+Keep `.sdd/` checked out in every worktree, including sparse ones. Without
+`.sdd/metadata.json` an older version sees an ordinary draft and can approve it
+under its own rules, which drops the `change_id`. The current version refuses to
+change a proposal whose metadata Git tracks but the worktree lacks.
+
 ### Tools that scan directories or INDEX
 
 New proposals never enter `sdd/archive/` or `INDEX.md`. Replace directory or

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -365,12 +366,27 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
             return bool(repository.text(
                 "--literal-pathspecs", "rev-list", "--max-count=1", "--full-history",
                 "HEAD..@{upstream}", "--", str(repository.top / proposal),
-            ))
+            )) or bool(
+                _archives(repository, paths, "@{upstream}") - _archives(repository, paths, "HEAD")
+            )
         return not repository.had_together(
             "HEAD", {path: item.oid for path, item in theirs.items()}
         )
     except (GitEvidenceError, ValueError):
         return False
+
+
+def _archives(repository: GitRepository, paths: ProposalPaths, commit: str) -> set[str]:
+    """Archive directories of this short name in one commit."""
+
+    prefix = repository.relative(paths.project_root / "sdd/archive") + "/"
+    names = repository.raw(
+        "--literal-pathspecs", "ls-tree", "-z", "--name-only", "--full-tree", commit, "--", prefix
+    ).decode("utf-8", "surrogateescape").split("\0")
+    ending = re.compile(
+        rf"\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(paths.directory.name)}(-abandoned)?"
+    )
+    return {name for name in names if ending.fullmatch(name.removeprefix(prefix))}
 
 
 def progress_elsewhere(
@@ -526,7 +542,7 @@ def other_worktrees(project_root: Path, short_name: str) -> list[dict[str, Any]]
             continue
         for relative in (f"sdd/{short_name}", f"sdd/changes/{short_name}"):
             if any(os.path.lexists(top / prefix / relative / name)
-                   for name in ("proposal.md", ".sdd/metadata.json")):
+                   for name in ARTIFACT_NAMES):
                 found.append({
                     "path": str(top),
                     "branch": fields.get("branch", "").removeprefix("refs/heads/") or None,

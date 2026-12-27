@@ -66,7 +66,7 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 
 4. 需求改變時直接說明新需求。Agent 會停止改碼、修訂 proposal，等待新的 `開始實作`。
 
-5. 所有 task 完成後，在功能 PR 最終審查前明確驗收，或回覆 `歸檔 <短名稱>`。Agent 會把驗收紀錄放進同一張 PR。審查要求修改時可撤回驗收，修正後再驗收一次。PR 合併後，Agent 從目標分支判定提案已完成，不需要另開歸檔 PR。沒有 PR 時，由你明確確認後在本機結案。更新前建立的提案維持原本的歸檔方式。驗收、合併與部署是三件事，完成其中一項不代表其他也完成。更新時請一併更新每個 Agent 的套件，見[相容性說明](docs/compatibility.md#upgrade-order)。
+5. 所有 task 完成後，在功能 PR 最終審查前明確驗收，或回覆 `歸檔 <短名稱>`。驗收紀錄要放進同一張 PR；你授權 commit 時由 Agent 提交，否則 Agent 會列出待提交的檔案。PR 由你合併。審查要求修改時可撤回驗收，修正後再驗收一次。PR 合併後，Agent 從目標分支判定提案已完成，不需要另開歸檔 PR。沒有 PR 時，由你明確確認後在本機結案。更新前建立的提案維持原本的歸檔方式。驗收、合併與部署是三件事，完成其中一項不代表其他也完成。更新時請一併更新每個 Agent 的套件，見[相容性說明](docs/compatibility.md#upgrade-order)。
 
 > [!TIP]
 > 可重跑完整案例：`python3 examples/sample-web-api/run-walkthrough.py`
