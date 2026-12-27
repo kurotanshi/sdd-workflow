@@ -277,6 +277,25 @@ class HandoffRegressions(InterruptionTests):
         data = self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
         self.assertIn("upstream_commits_not_merged", data["portability"]["reasons"])
 
+    def test_unrelated_legacy_work_with_the_same_name_does_not_stop_takeover(self) -> None:
+        self.repository()
+        linked = self.root.parent / "linked"
+        self.git("worktree", "add", "-b", "other", str(linked), "feature")
+        self.write_legacy(self.root / "sdd" / NAME, "[ ] 新增輸出並驗證")
+        for text, blocked in (("[x] 另一件工作", False), ("[x] 新增輸出並驗證", True)):
+            with self.subTest(text=text):
+                self.write_legacy(linked / "sdd" / NAME, text)
+                code, result = self.handoff()
+                self.assertEqual(code, int(blocked), result)
+                self.assertEqual("HANDOFF_PROGRESS_ELSEWHERE" in codes(result), blocked)
+
+    def write_legacy(self, path, task: str) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "proposal.md").write_text(PROPOSAL.format(name=NAME))
+        (path / "tasks.md").write_text(
+            TASKS.format(name=NAME).replace("[ ] 新增輸出並驗證", task)
+        )
+
     def test_undecodable_names_do_not_hide_a_conflict(self) -> None:
         self.shared()
         for branch in ("one", "two"):

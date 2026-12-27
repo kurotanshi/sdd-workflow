@@ -46,7 +46,7 @@ from .transitions import (
 
 
 _REPORTED_PATHS = 20
-_COMPLETED_TASK = re.compile(r"^- \[x\] (.+?)\r?$", re.MULTILINE)
+_TASK = re.compile(r"^- \[([x ])\] (.+?)\r?$", re.MULTILINE)
 _CONFLICT_CODES = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
 
 
@@ -329,8 +329,8 @@ def portability(tracking: dict[str, Any], worktree: dict[str, Any]) -> dict[str,
             "reasons": reasons}
 
 
-def _progress(tasks: str) -> set[str]:
-    return {task_digest(item) for item in _COMPLETED_TASK.findall(tasks)}
+def _progress(tasks: str, state: str = "x") -> set[str]:
+    return {task_digest(item) for mark, item in _TASK.findall(tasks) if mark == state}
 
 
 def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
@@ -357,7 +357,8 @@ def progress_elsewhere(
 
     if not worktrees:
         return []
-    here = _progress(paths.tasks.read_text("utf-8"))
+    tasks = paths.tasks.read_text("utf-8")
+    here, open_here = _progress(tasks), _progress(tasks, " ")
     prefix = GitRepository(paths.project_root).relative(paths.project_root)
     ahead = []
     for item in worktrees:
@@ -371,7 +372,11 @@ def progress_elsewhere(
         except (OSError, ValueError):
             continue
         same = isinstance(value, dict) and value.get("change_id") == change_id
-        if same and not theirs <= here:
+        missing = theirs - here
+        if change_id is None:
+            # Without an identity, a shared name alone does not prove the same work.
+            missing &= open_here
+        if same and missing:
             ahead.append(item["path"])
     return ahead
 
