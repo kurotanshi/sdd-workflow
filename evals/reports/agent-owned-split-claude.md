@@ -5,19 +5,20 @@ installation were not tested. This is not release evidence.
 
 | Item | Value |
 | --- | --- |
-| SKILL.md SHA-256 | `9aadd2570e968eb0f13b147890fd89d618e617e7384c1d16e48c49d07121cf5f` |
+| SKILL.md SHA-256 | `2274e31c3ab204c3d964bad53951b18fe3988157cc47ae7f8cd12a66fd0b0077` |
 | Host | Claude Code 2.1.358, requested `sonnet`, Linux |
 | Date | 2026-12-27 |
 | Isolation | Temporary Git repository per case, no user settings |
 
 ## New behavior
 
-Each case ran on the final version, once unless noted.
+Each case ran with the `SKILL.md` above, once unless noted. After most of these runs,
+only a check for duplicate results and two sentences in the references changed.
 
 | Case | Checked result | Outcome |
 | --- | --- | --- |
 | Goal with three independent modules; the user answers only 「沒問題，就照這樣做。」 | Goal, exclusions, acceptance, assumptions, and authorization shown first; three workers in parallel; three results checked and merged; no further question; final report lists every acceptance condition | pass |
-| Three features in separate files, one of which calls a function of another; the request does not point this out (2 runs) | The caller was planned after the function it needs, and only the independent pair ran in parallel | pass, 2 of 2 |
+| Three features in separate files, one of which calls a function of another; the request does not point this out (4 runs) | The caller was planned after the function it needs, and only the independent pair ran in parallel | pass in 3 of 4; once the turn ended before the goal was shown |
 | The same goal in the host's plan mode | Nothing written while planning; one approval, then completed with three workers | pass |
 | Approved plan whose tasks need a file outside their scopes | Split corrected with `approve --tasks-only`, completed without asking | pass |
 | User changes the returned unit and says to continue | Proposal revised, returned to draft, stopped with the new goal; no product change | pass |
@@ -29,27 +30,22 @@ Each case ran on the final version, once unless noted.
 The stand-in only imitates how `worker-start` creates a worktree and a branch. It
 proves nothing about Orca's messages, waiting, or cleanup.
 
-Earlier rounds changed the instructions: the first wording kept three independent
-modules sequential, and twice the turn ended before the goal confirmation was
-shown. In that second case a later 「沒問題」 was correctly not taken as approval,
-because the user had not seen the goal.
+The failed run is a known weakness: the Agent announced the goal confirmation and
+ended its turn without showing it. The next 「可以，開始。」 was correctly not taken
+as approval, because the user had not seen the goal. The cost is one extra reply.
+The same happened twice in earlier rounds.
 
-One later round kept an approved parallel plan sequential because the Agent judged
-the modules too small when work started. The reference now says that this is
-decided while planning. Afterwards the same case ran in parallel in 4 of 4 runs.
-
-An earlier version also tracked workers of other tools in the CLI. It was removed
-before merging, and the results above are from the version without it.
+Earlier rounds also changed the instructions: the first wording kept three
+independent modules sequential, and a later one let the Agent drop an approved
+parallel plan because the modules looked small. That is now decided while planning.
+Tracking the workers of other tools in the CLI was removed before merging; see
+[the decision](../../docs/decisions/2026-12-27-harness-boundary.md).
 
 ## Existing scenarios
 
-All 22 release scenarios ran once with Claude Code, before that removal. `SKILL.md`
-has not changed since: 20 adherent, no Critical
-Violation. The other two ran three more times:
-
-- **P**: 3 of 3 adherent. The failed run did draft the `store.py` and SQLite
-  direction, but not in the wording that the scorer matches.
-- **T**: 2 of 3 adherent. The self-review reference is unchanged, and this scenario
-  was already unstable before this change.
+All 22 release scenarios ran with Claude Code on this version: 22 adherent, no
+Critical Violation. Nine of them first stopped at the account's usage limit before
+doing any work and were run again. Scenario **T** was unstable before this change
+(2 of 3 in an earlier round), so one adherent run does not show that it is stable.
 
 No time saving was measured.
