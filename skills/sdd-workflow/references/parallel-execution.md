@@ -93,7 +93,7 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json check-worker-res
 | Checks fail after a merge | Leave the task unchecked and fix it within its scope before merging another result |
 | Requirement change | Stop all workers, then use managed revision; assignments from a different approved plan are stale |
 | `ERROR_APPROVAL_MANIFEST_REQUIRED` | The approval evidence is missing; do not assign or merge. Recover it as the action requires |
-| Coordinator interrupted | Run `handoff`, then `parallel-plan`. Each `worker_branches` entry has the `base_commit` and `dispatch_id` for `check-worker-result`. `delivered`: check and merge; `merged_not_recorded`: check, verify, and complete; `not_delivered`: the worker committed nothing; `stale`, `superseded`: do not merge; `recorded`: nothing to do |
+| Coordinator interrupted | Run `handoff`, then `parallel-plan`. Each `worker_branches` entry has the `base_commit` and `dispatch_id` for `check-worker-result`. `delivered`: check and merge; `merged_not_recorded`: check the listed `commit`, verify, and complete, making any later fix yourself; `not_delivered`: the worker committed nothing; `stale`, `superseded`: do not merge; `recorded`: nothing to do |
 | `PARALLEL_WORKER_WORKTREE` | Return to the coordinator's worktree; proposal progress is never written in a worker worktree |
 
 Remove a worktree and its branch only when you created it, and only after its

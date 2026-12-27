@@ -271,14 +271,17 @@ def _evaluate_target(
 
     # Product and record must hold in one target tree: found apart, the product
     # may already have been reverted before the proposal was copied.
-    product_seen = record_seen = unaccepted = present = recorded = False
+    product_seen = record_seen = unaccepted = present = held = False
     clean = record_clean = False
     integrated = None
     record_paths = [repository.relative(paths.directory / name) for name in ARTIFACT_NAMES]
     watched = [*accepted, *record_paths] if record_required else accepted
     for commit in repository.first_parent_commits(base, tip, watched):
-        recorded_before = recorded
-        recorded = record_required and problem(commit) is None
+        held_before = held
+        gap = problem(commit) if record_required else None
+        recorded = record_required and gap is None
+        # Files that complete the record later never excuse what arrived with it.
+        held = recorded or gap == "approval_evidence_missing_on_target"
         extra = any(
             item.path not in accepted
             for item in _product_changes(repository, paths, f"{commit}^1", commit)
@@ -289,8 +292,13 @@ def _evaluate_target(
         # accepted or makes this integration unproven until that part is applied anew.
         if holds and not present:
             clean = not extra
-        if recorded and not recorded_before:
-            record_clean = not extra
+        if held:
+            record_clean = not extra if not held_before else record_clean and not (
+                extra and any(
+                    item.path in record_paths
+                    for item in repository.diff(f"{commit}^1", commit)
+                )
+            )
         present = holds
         if not holds:
             continue
@@ -353,6 +361,13 @@ def _record_problem(
         stored = parse_active_metadata(raw)
     except ValueError:
         return "acceptance_record_conflict"
+    if (
+        stored.change_id == metadata.change_id and stored.acceptance is None
+        and all(item["acceptance_id"] != record["acceptance_id"]
+                for item in stored.acceptance_history)
+    ):
+        # An earlier version of the same record, for example after a full revert.
+        return "acceptance_record_missing_on_target"
     snapshot = record["source_snapshot"]
     if (
         stored.change_id != metadata.change_id or stored.acceptance != record
@@ -362,9 +377,9 @@ def _record_problem(
         or tasks is not None and sha256(tasks).hexdigest() != snapshot["tasks_sha256"]
     ):
         return "acceptance_record_conflict"
-    if proposal is None or tasks is None:
-        return "acceptance_record_missing_on_target"
-    return None if manifest is not None else "approval_evidence_missing_on_target"
+    if proposal is None or tasks is None or manifest is None:
+        return "approval_evidence_missing_on_target"
+    return None
 
 
 def validate_acceptance(value: object) -> dict[str, Any]:

@@ -353,6 +353,13 @@ def _worker_branches(
         match = _BRANCH.search(branch)
         item = next((item for item in plan if match and item.task_id == match["id"]), None)
         dispatch = dispatch_id(paths, model, item, base) if item and base else None
+        if item and dispatch and not dispatch.startswith(match["dispatch"]) and not merged:
+            # A worker may have committed again after its result was merged.
+            shared = repository.text("merge-base", head, commit)
+            older, merged = _integration_base(repository, shared, head)
+            if merged and older:
+                commit, base = shared, older
+                dispatch = dispatch_id(paths, model, item, base)
         if item is None or dispatch is None or not dispatch.startswith(match["dispatch"]):
             state, dispatch = "stale", None
         elif item.task.completed:

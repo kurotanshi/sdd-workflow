@@ -241,6 +241,8 @@ similarity are not evidence. Anything less stays `pending` with `reasons`:
 
 The CLI reads local refs without fetching (`remote_freshness: not_verified`).
 A later revert keeps the historical completion with `current_product: changed`.
+Where the revert also restored the proposal's own files, that branch follows those
+files: they again describe approved, undelivered work.
 
 Known conservative results: an accepted file that the target also changed in the
 meantime merges to different content, so the change stays pending. After a

@@ -189,6 +189,38 @@ class DeliveryRegressions(DeliveryCase):
         self.assertEqual((change["state"], change["delivery"]["reasons"]),
                          ("accepted", ["unaccepted_changes_in_integration"]))
 
+    def test_completing_the_record_later_does_not_excuse_what_came_with_it(self) -> None:
+        self.accepted()
+        manifest = f"sdd/{NAME}/.sdd/approval-manifest.json"
+        self.git("switch", "main")
+        self.git("checkout", "feature", "--", "app.txt", "new.txt")
+        self.commit("product")
+        self.git("checkout", "feature", "--", "sdd")
+        self.git("rm", "-f", "-q", manifest)
+        (self.root / "extra.txt").write_text("unreviewed")
+        self.commit("record without its approval evidence")
+        self.git("checkout", "feature", "--", manifest)
+        self.commit("approval evidence")
+        self.assertEqual(self.change()["state"], "accepted")
+
+    def test_full_revert_keeps_the_completed_history(self) -> None:
+        self.repository()
+        self.author()
+        self.approve()
+        self.commit("approved")
+        self.git("branch", "-f", "main", "feature")
+        self.complete()
+        (self.root / "app.txt").write_text("feature\n")
+        self.commit("feature")
+        self.accept()
+        self.commit("record")
+        self.merge("merge")
+        self.git("revert", "-m", "1", "--no-edit", "HEAD")
+        self.git("switch", "feature")
+        change = self.change()
+        self.assertEqual((change["state"], change["delivery"]["current_product"]),
+                         ("completed", "changed"))
+
     def test_edit_committed_after_integration_never_reopens_the_acceptance(self) -> None:
         accepted = self.accepted()
         self.merge("squash")
@@ -631,6 +663,14 @@ class HandoffRegressions(InterruptionTests):
             self.assertEqual(self.ready()["next_step"], "continue_task")
             self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
 
+    def test_revision_opened_elsewhere_from_an_older_approval_needs_a_choice(self) -> None:
+        linked = self.linked()
+        self.revise("第一項", "新版第一項")
+        self.commit("revised")
+        digest = self.status(root=linked)["snapshot"]["snapshot_digest"]
+        self.cli("begin-revision", NAME, "--expected-snapshot", digest, root=linked)
+        self.blocked("HANDOFF_APPROVAL_DIVERGED")
+
     def test_open_revision_elsewhere_blocks_the_old_scope(self) -> None:
         linked = self.linked()
         self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
@@ -681,6 +721,9 @@ class HandoffRegressions(InterruptionTests):
                 decide(self.root)
                 self.commit("decision")
                 self.git("fetch", cwd=clone)
+                self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+                self.git("switch", "--detach", "origin/feature", cwd=clone)
+                self.git("switch", "feature", cwd=clone)
                 self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
 
     def test_upstream_revision_that_restores_known_text_is_still_a_decision(self) -> None:
@@ -838,6 +881,19 @@ class ParallelRegressions(ParallelCase):
         self.assertEqual(batch["next_step"], "resolve_worker_results")
         self.check(item, first, base, error="PARALLEL_RESULT_SUPERSEDED")
         self.assertEqual(self.check(again, second, base)["next_step"], "verify_and_complete")
+
+    def test_worker_commit_after_its_merge_does_not_free_the_task(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        again = {**item, "branch": item["branch"] + "-2"}
+        merged = self.worker(item, {"a.txt": "one\n"}, base=base)
+        other = self.worker(again, {"a.txt": "two\n"}, base=base)
+        self.git("merge", "--no-ff", "-m", "T1", merged)
+        self.worker(item, {"a.txt": "later\n"}, base=merged)
+        rows = {row["branch"]: row for row in self.batch()["worker_branches"]}
+        self.assertEqual((rows[item["branch"]]["state"], rows[item["branch"]]["commit"]),
+                         ("merged_not_recorded", merged))
+        self.check(again, other, base, error="PARALLEL_RESULT_SUPERSEDED")
 
     def test_running_worker_keeps_its_scope_in_the_next_batch(self) -> None:
         plan = self.start(

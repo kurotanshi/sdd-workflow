@@ -137,10 +137,13 @@ class GitRepository:
         ).decode("utf-8", "surrogateescape")
         return {row.split(" ", 1)[0] for row in listing.splitlines()}
 
-    def was_checked_out(self, commit: str) -> bool:
-        """Whether this worktree has been at a commit, as far as its reflog reaches."""
+    def branch_was_at(self, commit: str) -> bool:
+        """Whether the current branch itself once pointed to a commit, per its reflog."""
 
-        log = self.run("log", "--walk-reflogs", "--format=%H", "HEAD", "--")
+        branch = self.current_ref()
+        if branch is None:
+            return False
+        log = self.run("log", "--walk-reflogs", "--format=%H", branch, "--")
         return log.returncode == 0 and commit.encode("ascii") in log.stdout.split()
 
     def worktree_changes(
