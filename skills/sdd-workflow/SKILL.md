@@ -58,7 +58,7 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json accept <short-na
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json withdraw-acceptance <short-name> --expected-acceptance <acceptance-id> --reason <single-line>
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name> [--confirmed-proposal-sha256 <digest> --confirmed-tasks-sha256 <digest> [--confirmed-change-id <id>]]
 python3 <skill-dir>/scripts/sdd.py --root <project-root> --json archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line>
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line> [--confirmed-change-id <id>]
 ```
 
 Diagnosis and repair commands are in the recovery reference. Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
@@ -96,21 +96,21 @@ Stop implementation and run `status`. If `data.change.state` is `accepted`, call
 Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first.
 
 1. Run fresh `status`; continue only from `approved`, or approve a draft when the command is `開始實作` and require successful `after_state`. Before approving, read any `### 決策紀錄`; a `待決定` that could change behavior, scope, or acceptance blocks approval until the user decides and the draft says so.
-2. Select the next unchecked canonical task and its acceptance conditions. Inspect the target files, related tests, and enough existing project patterns to make the smallest in-scope change. Consult applicable official documentation only when correctness depends on a versioned tool or dependency.
+2. Select the next unchecked canonical task and its acceptance conditions. Inspect the target files, related tests, and enough existing project patterns to make the smallest in-scope change. Consult official documentation only when correctness depends on a versioned dependency.
 3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, a specification gap, or a changed outcome stop for a decision or revision.
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
-6. Use `next_task` and the returned snapshot for the next item without a separate message for routine completion. Report at once for a blocker, a scope change, or a needed decision. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion also report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
+6. Use `next_task` and the returned snapshot for the next item without routine completion messages. Report at once for a blocker, a scope change, or a needed decision. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion also report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
 
 ## Takeover
 
-Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit uncommitted changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
+Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
 
 ## Abandonment
 
 Read the recovery reference, run `abandon-preflight`, and report canonical progress, warnings, whether counts are reliable, retained code/Git work, and labeled `proposal_sha256`, `tasks_sha256`, and any `change_id`. Ask for exact `確認放棄 <short-name>` and stop.
 
-Confirmation is valid only when those exact values from that successful preflight appear in this conversation. Rerun preflight once, passing them as the `--confirmed-*` options; never pass values from the rerun or from `status`. Missing values or `ABANDON_CONFIRMATION_STALE` require new confirmation; `data.confirmation: matched` permits `abandon` with the returned snapshot.
+Confirmation is valid only when those exact values from that successful preflight appear in this conversation. Rerun preflight once with them as `--confirmed-*` options, never values from the rerun or `status`. Missing values or `ABANDON_CONFIRMATION_STALE` require new confirmation; `data.confirmation: matched` permits `abandon` with the returned snapshot and the same `--confirmed-change-id`.
 
 ## Acceptance, archive, and terminal results
 

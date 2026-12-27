@@ -38,7 +38,10 @@ integrate their results into the current branch. It does not authorize a push.
 One coordinator owns all proposal writes. Workers never run a mutating SDD
 command and never edit `sdd/`.
 
-1. Run `parallel-plan <short-name>`. When `execution` is `sequential`, follow the
+1. Run `parallel-plan <short-name>` and follow its `next_step`.
+   `resolve_worker_results` comes first, even when `execution` is `sequential`:
+   handle the `worker_branches` entries with the problem table before starting
+   other work, so finished work is not repeated. `work_sequentially` means the
    normal implementation steps; `sequential_reasons` explains why.
    `uncommitted_changes` means workers would miss local work: commit only your
    own changes, and only when commits are authorized. Otherwise, including work
@@ -79,8 +82,10 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json check-worker-res
 | Situation | Required behavior |
 | --- | --- |
 | Worker stops or never reports | Its task stays unchecked. Inspect its branch; assign the task again or do it yourself |
-| `PARALLEL_TASK_ALREADY_COMPLETED` | Duplicate report; do not merge it |
-| `PARALLEL_SCOPE_VIOLATION` | Do not merge. Assign again within scope; use revision when the scope itself is wrong |
+| Several `delivered` entries for one task | Compare them and choose one result to check and merge; the others then become `superseded` |
+| `PARALLEL_TASK_ALREADY_COMPLETED`, `PARALLEL_RESULT_SUPERSEDED` | Duplicate report; do not merge it. Verify the result that is already merged |
+| `deferred` with `scope_overlap` on a running task | Wait: its worker still owns those files. They are released when that task is completed, or when you cancel it by removing its worktree and branch |
+| `PARALLEL_SCOPE_VIOLATION` | A commit touched another file, even if a later one undid it. Do not merge. Assign again within scope; use revision when the scope itself is wrong |
 | `PARALLEL_DISPATCH_STALE` | The plan or base changed, or the result contains other commits; do not merge. Assign again from a new `parallel-plan` |
 | `PARALLEL_RESULT_UNAVAILABLE` | Ask for the exact commit, or treat the worker as stopped |
 | `PARALLEL_DEPENDENCY_INCOMPLETE` | Complete the named prerequisites first |
@@ -88,8 +93,8 @@ python3 <skill-dir>/scripts/sdd.py --root <project-root> --json check-worker-res
 | Checks fail after a merge | Leave the task unchecked and fix it within its scope before merging another result |
 | Requirement change | Stop all workers, then use managed revision; assignments from a different approved plan are stale |
 | `ERROR_APPROVAL_MANIFEST_REQUIRED` | The approval evidence is missing; do not assign or merge. Recover it as the action requires |
-| Coordinator interrupted | Run `handoff`, then `parallel-plan`. Each `worker_branches` entry has the `base_commit` and `dispatch_id` for `check-worker-result`. `delivered`: check and merge; `merged_not_recorded`: check, verify, and complete; `not_delivered`: the worker committed nothing; `stale`: do not merge; `recorded`: nothing to do |
+| Coordinator interrupted | Run `handoff`, then `parallel-plan`. Each `worker_branches` entry has the `base_commit` and `dispatch_id` for `check-worker-result`. `delivered`: check and merge; `merged_not_recorded`: check, verify, and complete; `not_delivered`: the worker committed nothing; `stale`, `superseded`: do not merge; `recorded`: nothing to do |
 | `PARALLEL_WORKER_WORKTREE` | Return to the coordinator's worktree; proposal progress is never written in a worker worktree |
 
-Remove a worktree and its branch only after its task is completed and its result
-is merged, and only when you created it. Never remove one with uncommitted work.
+Remove a worktree and its branch only when you created it, and only after its
+task is completed or you cancelled an assignment that holds no work. Never remove one with uncommitted work.

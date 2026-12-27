@@ -348,9 +348,9 @@ def resume_staged_terminal_transition(
     """Finish a proven interrupted closure. A dry run never does."""
 
     if paths.in_place:
-        if dry_run:
-            fixed_record(paths)
-        return _resume_fixed(paths, model, current_snapshot, command, expected_snapshot, summary)
+        return _resume_fixed(
+            paths, model, current_snapshot, command, expected_snapshot, summary, dry_run
+        )
     metadata_path = paths.directory / ".sdd/metadata.json"
     if metadata_path.is_symlink() or not metadata_path.is_file():
         return None
@@ -579,9 +579,16 @@ def find_committed_terminal_retry(
         before_snapshot=snapshot,
         metadata=None,
     )
-    after = build_snapshot(
-        (directory / "proposal.md").read_bytes(), (directory / "tasks.md").read_bytes()
-    )
+    proposal, tasks = ((directory / name).read_bytes() for name in ("proposal.md", "tasks.md"))
+    after = build_snapshot(proposal, tasks)
+    if build_snapshot(
+        replace_status(proposal, terminal["terminal_status"], terminal["source_status"]), tasks
+    ) != snapshot:
+        raise TransitionError(
+            "AMBIGUOUS_STATE",
+            "inspect_archive_state",
+            f"The archived files no longer match the closure they record: {directory}",
+        )
     scan = load_archive_records(archive_root)
     diagnostics = [item.to_dict() for item in scan.diagnostics]
     if not diagnostics:
@@ -856,8 +863,10 @@ def fixed_record(paths: ProposalPaths, *, allow_staged: bool = False) -> Termina
 
 
 def _resume_fixed(paths: ProposalPaths, model: CanonicalProposal, current: SnapshotManifest,
-                  command: str, expected: str, summary: str) -> TerminalCommitResult | None:
-    validation = fixed_record(paths, allow_staged=True)
+                  command: str, expected: str, summary: str, dry_run: bool,
+                  ) -> TerminalCommitResult | None:
+    # One read decides, so a closure that starts meanwhile is never finished here.
+    validation = fixed_record(paths, allow_staged=not dry_run)
     if validation is None:
         return None
     _require_snapshot(validation.before_snapshot, expected)
@@ -869,6 +878,9 @@ def _resume_fixed(paths: ProposalPaths, model: CanonicalProposal, current: Snaps
         return TerminalCommitResult(validation, operation_id, current, paths.directory, False,
                                     applied=False, outcome="ALREADY_APPLIED")
     _require_snapshot(current, expected)
+    if dry_run:
+        raise TransitionError("AMBIGUOUS_STATE", "refresh_status",
+                              "The proposal changed during this preview")
     atomic_replace_bytes(paths.proposal, replace_status(
         paths.proposal.read_bytes(), validation.source_status, validation.terminal_status))
     return _finish_terminal(paths.directory, validation, operation_id)

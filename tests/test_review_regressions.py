@@ -17,6 +17,8 @@ from tests.test_handoff import KILLED, HandoffCase, InterruptionTests
 from tests.test_parallel import ROWS, ParallelCase
 from tests.test_terminal_validation import ROOT, invoke
 
+from sdd_core import terminal_transitions
+
 
 def codes(result: dict) -> list[str]:
     return [item["code"] for item in result["errors"]]
@@ -175,6 +177,55 @@ class DeliveryRegressions(DeliveryCase):
         self.assertEqual(result["data"]["next_step"], "stop")
 
 
+    def test_record_that_arrived_with_an_unaccepted_file_waits_for_a_new_one(self) -> None:
+        self.accepted()
+        self.git("switch", "main")
+        self.git("checkout", "feature", "--", "sdd")
+        (self.root / "late.txt").write_text("unreviewed")
+        self.commit("record")
+        self.git("checkout", "feature", "--", "app.txt", "new.txt")
+        self.commit("product")
+        change = self.change()
+        self.assertEqual((change["state"], change["delivery"]["reasons"]),
+                         ("accepted", ["unaccepted_changes_in_integration"]))
+
+    def test_edit_committed_after_integration_never_reopens_the_acceptance(self) -> None:
+        accepted = self.accepted()
+        self.merge("squash")
+        with (self.path / "proposal.md").open("a") as handle:
+            handle.write("\n")
+        self.commit("formatting")
+        code, result = invoke(self.root, ["handoff", NAME])
+        self.assertEqual((code, codes(result), result["data"]["next_step"]),
+                         (1, ["AMBIGUOUS_STATE"], "stop"))
+        code, result = invoke(self.root, [
+            "withdraw-acceptance", NAME, "--expected-acceptance", accepted, "--reason", "x"])
+        self.assertEqual((code, codes(result)), (1, ["ERROR_INVALID_SOURCE_STATE"]))
+
+    def test_target_needs_its_own_approval_evidence(self) -> None:
+        self.accepted()
+        manifest = f"sdd/{NAME}/.sdd/approval-manifest.json"
+        self.git("switch", "main")
+        self.git("merge", "--squash", "feature")
+        self.git("rm", "-f", "-q", manifest)
+        self.commit("without the approval evidence")
+        self.git("switch", "feature")
+        change = self.change()
+        self.assertEqual((change["state"], change["delivery"]["reasons"]),
+                         ("accepted", ["approval_evidence_missing_on_target"]))
+        self.git("switch", "main")
+        self.git("checkout", "feature", "--", manifest)
+        self.commit("add the evidence")
+        self.assertEqual(self.change()["state"], "completed")
+        # What later leaves the target does not undo a proven integration.
+        for name in (manifest, f"sdd/{NAME}/proposal.md"):
+            self.git("rm", "-q", name)
+            self.commit("cleanup")
+            self.git("switch", "feature")
+            self.assertEqual(self.change()["state"], "completed")
+            self.git("switch", "main")
+
+
 class DiscoveryRegressions(HandoffCase):
     def write(self, path, name: str) -> None:
         path.mkdir(parents=True)
@@ -212,7 +263,7 @@ class DiscoveryRegressions(HandoffCase):
             )
             return codes(json.loads(process.stdout))
 
-        abandon = ["abandon", NAME, "--expected-snapshot", self.digest(), "--summary", "x"]
+        abandon = self.abandoning()
         self.assertEqual(run(*abandon), ["RUNTIME_SKILL_VERSION_SKEW"])
         self.assertEqual(run(*abandon, "--dry-run"), [])
 
@@ -223,8 +274,7 @@ class DiscoveryRegressions(HandoffCase):
                 self.write(path, path.name)
                 proposal = path / "proposal.md"
                 proposal.write_text(proposal.read_text().replace("\ndraft\n", "\ndraft\u3000\n"))
-                self.cli("abandon", path.name, "--expected-snapshot", self.digest(path.name),
-                         "--summary", "x")
+                self.cli(*self.abandoning(path.name))
                 names = [item["short_name"] for item in
                          self.cli("list", "--state", "history")["candidates"]]
                 self.assertIn(path.name, names)
@@ -351,6 +401,34 @@ class HandoffRegressions(InterruptionTests):
                     self.assertEqual(invoke(self.root, [*arguments, "--dry-run"])[0], 1)
                     self.assertEqual(content(self.root), before)
 
+    def test_preview_never_finishes_a_closure_that_starts_meanwhile(self) -> None:
+        for command in ("archive", "abandon"):
+            with self.subTest(command=command):
+                arguments = self.prepare(command, "in-place-v2")
+                original = terminal_transitions.fixed_record
+                started = []
+
+                def record(paths, **options):
+                    result = original(paths, **options)
+                    if not started:
+                        started.append(True)
+                        self.kill(1, arguments)
+                    return result
+
+                with patch.object(terminal_transitions, "fixed_record", record):
+                    code, result = invoke(self.root, [*arguments, "--dry-run"])
+                self.assertTrue(started)
+                self.assertFalse((result.get("data") or {}).get("applied"), result)
+                self.assertIn("\napproved\n", (self.path / "proposal.md").read_text())
+
+    def test_moved_closure_with_other_content_is_not_an_idempotent_retry(self) -> None:
+        arguments = self.prepare("archive", "legacy")
+        self.cli(*arguments)
+        self.assertEqual(self.cli(*arguments)["result"], "ALREADY_APPLIED")
+        tasks = next((self.root / "sdd/archive").glob("*/tasks.md"))
+        tasks.write_text(tasks.read_text().replace("- [x]", "- [ ] 後來加入\n- [x]"))
+        self.fails("AMBIGUOUS_STATE", *arguments)
+
     def test_staged_summary_retry_is_idempotent_after_the_move(self) -> None:
         for workflow in ("legacy", "in-place-v2"):
             with self.subTest(workflow=workflow):
@@ -360,6 +438,34 @@ class HandoffRegressions(InterruptionTests):
                          for item in arguments]
                 self.assertEqual(self.cli(*retry)["result"], "APPLIED")
                 self.assertEqual(self.cli(*retry)["result"], "ALREADY_APPLIED")
+
+    def test_abandon_writes_only_to_the_confirmed_change(self) -> None:
+        self.author()
+        confirmed = self.abandoning()
+        shutil.rmtree(self.path)
+        self.author()
+        before = content(self.root)
+        for arguments in (confirmed, confirmed[:-2]):
+            self.fails("ABANDON_CONFIRMATION_STALE", *arguments)
+            self.assertEqual(content(self.root), before)
+        self.cli(*self.abandoning())
+        self.fails("ABANDON_CONFIRMATION_STALE", *self.prepare("abandon", "legacy"),
+                   "--confirmed-change-id", confirmed[-1])
+
+    def test_matched_confirmation_is_not_asked_again_in_text_output(self) -> None:
+        self.author()
+        status = self.status()
+        process = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "skills/sdd-workflow/scripts/sdd.py"),
+             "--root", str(self.root), "abandon-preflight", NAME,
+             "--confirmed-proposal-sha256", status["snapshot"]["proposal_sha256"],
+             "--confirmed-tasks-sha256", status["snapshot"]["tasks_sha256"],
+             "--confirmed-change-id", status["change"]["change_id"]],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("abandon with this snapshot", process.stdout)
+        self.assertNotIn("確認放棄", process.stdout)
 
     def test_legacy_closure_resumes_without_an_archive_directory(self) -> None:
         for command in ("archive", "abandon"):
@@ -384,6 +490,34 @@ class HandoffRegressions(InterruptionTests):
         self.resume(self.ready())
         self.assertFalse(self.ready()["parallel_plan"])
 
+    def test_approval_interrupted_after_its_first_file_can_restart(self) -> None:
+        for tag in ("v1.3.0", "v1.4.0"):
+            for prose, edit in ((True, False), (False, True)):
+                with self.subTest(tag=tag, prose=prose):
+                    self.setUp()
+                    self.legacy()
+                    proposal, tasks = self.path / "proposal.md", self.path / "tasks.md"
+                    tasks.write_text(tasks.read_text().replace("- [ ]", "- [x] 已完成\n- [ ]"))
+                    if prose:
+                        proposal.write_text(proposal.read_text().replace(
+                            "新增一個輸出。", "新增一個輸出。\n\n### 平行執行\n- T1 與 T2 可同時執行。"))
+                    entry = extract_release(tag, self.root.parent)
+                    killed = subprocess.run(
+                        [sys.executable, "-B", "-c", KILLED, str(entry.parent), "1", "--root",
+                         str(self.root), "--json", "approve", NAME, "--expected-snapshot",
+                         self.digest()], capture_output=True, check=False,
+                    )
+                    self.assertEqual(killed.returncode, 137, killed.stderr)
+                    if edit:
+                        tasks.write_text(tasks.read_text().replace("已完成", "改寫已完成"))
+                        self.fails("ERROR_METADATA_STATE_MISMATCH", "approve", NAME,
+                                   "--expected-snapshot", self.digest())
+                        tasks.write_text(tasks.read_text().replace("改寫已完成", "已完成"))
+                        proposal.write_text(proposal.read_text().replace("一個輸出", "兩個輸出"))
+                    self.assertEqual(self.ready()["next_step"], "request_approval")
+                    self.approve()
+                    self.assertEqual(self.ready()["next_step"], "continue_task")
+
     def test_draft_edited_after_an_interrupted_approval_can_be_approved(self) -> None:
         for workflow in ("legacy", "in-place-v2"):
             for point in (1, 2):
@@ -401,16 +535,24 @@ class HandoffRegressions(InterruptionTests):
         self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
         tasks = self.path / "tasks.md"
         tasks.write_text(tasks.read_text().replace("- [ ]", "- [ ] 另一項\n- [ ]"))
-        self.cli("abandon", NAME, "--expected-snapshot", self.digest(), "--summary", "x")
+        self.cli(*self.abandoning())
         self.assertEqual(self.status()["change"]["state"], "abandoned")
 
     def test_unknown_schema_keeps_its_own_diagnosis(self) -> None:
         self.author()
         proposal = self.path / "proposal.md"
         proposal.write_text(proposal.read_text().replace("schema_version: 2", "schema_version: 999"))
-        code, result = self.handoff()
-        self.assertEqual((code, codes(result), result["data"]["next_step"]),
-                         (1, ["ERROR_UNSUPPORTED_SCHEMA_VERSION"], "stop"))
+        for prepare in (lambda: None, self.unreadable_sibling):
+            prepare()
+            code, result = self.handoff()
+            self.assertEqual((code, codes(result), result["data"]["next_step"]),
+                             (1, ["ERROR_UNSUPPORTED_SCHEMA_VERSION"], "stop"))
+
+    def unreadable_sibling(self) -> None:
+        self.repository()
+        self.git("worktree", "add", "-b", "other", str(self.root.parent / "linked"), "main")
+        tasks = self.path / "tasks.md"
+        tasks.write_bytes(tasks.read_text().encode("utf-16"))
 
     def test_unsupported_and_unproven_records_are_never_continued(self) -> None:
         name = "legacy-statusless"
@@ -450,6 +592,70 @@ class HandoffRegressions(InterruptionTests):
         data = self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
         self.assertIn("upstream_commits_not_merged", data["portability"]["reasons"])
 
+    def linked(self) -> Path:
+        self.shared()
+        linked = self.root.parent / "linked"
+        self.git("worktree", "add", "-b", "other", str(linked), "feature")
+        return linked
+
+    def revise(self, first: str, second: str, root: Path | None = None) -> None:
+        def digest() -> str:
+            return self.status(root=root)["snapshot"]["snapshot_digest"]
+
+        self.cli("begin-revision", NAME, "--expected-snapshot", digest(), root=root)
+        tasks = (root or self.root) / "sdd" / NAME / "tasks.md"
+        tasks.write_text(tasks.read_text().replace(first, second))
+        self.cli("approve", NAME, "--expected-snapshot", digest(), root=root)
+
+    def test_two_approved_scopes_of_one_change_need_a_choice(self) -> None:
+        linked = self.linked()
+        self.revise("第一項", "新版第一項")
+        self.revise("第一項", "另一版第一項", root=linked)
+        for root, other in ((self.root, linked), (linked, self.root)):
+            with self.subTest(root=root.name):
+                result = self.blocked("HANDOFF_APPROVAL_DIVERGED", root=root)
+                found = result["other_worktrees"][0]
+                self.assertEqual(found["path"], str(other))
+                self.assertTrue(found["approval"]["differences"])
+                code, chosen = invoke(root, ["handoff", NAME, "--use-this-worktree"])
+                self.assertEqual((code, chosen["data"]["next_step"]), (0, "continue_task"))
+                self.assertIn("HANDOFF_APPROVAL_DIVERGED",
+                              [item["code"] for item in chosen["warnings"]])
+
+    def test_an_older_approval_elsewhere_blocks_only_that_worktree(self) -> None:
+        linked = self.linked()
+        self.revise("第一項", "新版第一項")
+        # The replaced approval is in this branch's history, committed or not.
+        for step in (lambda: None, lambda: self.commit("revised")):
+            step()
+            self.assertEqual(self.ready()["next_step"], "continue_task")
+            self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
+
+    def test_open_revision_elsewhere_blocks_the_old_scope(self) -> None:
+        linked = self.linked()
+        self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
+        self.assertEqual(self.ready()["next_step"], "request_approval")
+        self.blocked("HANDOFF_APPROVAL_DIVERGED", root=linked)
+
+    def test_unrelated_change_with_the_same_name_needs_no_choice(self) -> None:
+        linked = self.linked()
+        shutil.rmtree(self.path)
+        self.author()
+        self.approve()
+        self.assertEqual(self.ready()["next_step"], "continue_task")
+        self.assertEqual(self.ready(root=linked)["next_step"], "continue_task")
+
+    def test_summary_without_git_covers_only_the_proposal(self) -> None:
+        self.author()
+        self.approve()
+        token = self.ready()["fingerprint"]
+        (self.root / "product.txt").write_text("later\n")
+        code, result = self.handoff("--expected-fingerprint", token)
+        self.assertEqual((code, result["data"]["summary_state"], result["data"]["next_step"]),
+                         (0, "proposal_only", "continue_task"))
+        self.assertEqual([item["code"] for item in result["warnings"]],
+                         ["HANDOFF_PRODUCT_UNVERIFIED"])
+
     def test_checked_acceptance_items_are_not_task_progress(self) -> None:
         self.shared()
         linked = self.root.parent / "linked"
@@ -460,8 +666,7 @@ class HandoffRegressions(InterruptionTests):
 
     def test_upstream_decision_on_a_diverged_branch_stops_takeover(self) -> None:
         def abandon(root) -> None:
-            digest = self.status(root=root)["snapshot"]["snapshot_digest"]
-            self.cli("abandon", NAME, "--expected-snapshot", digest, "--summary", "x", root=root)
+            self.cli(*self.abandoning(root=root), root=root)
 
         def revise(root) -> None:
             digest = self.status(root=root)["snapshot"]["snapshot_digest"]
@@ -477,6 +682,31 @@ class HandoffRegressions(InterruptionTests):
                 self.commit("decision")
                 self.git("fetch", cwd=clone)
                 self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+
+    def test_upstream_revision_that_restores_known_text_is_still_a_decision(self) -> None:
+        self.repository()
+        self.author()
+        self.commit("draft")
+        self.approve()
+        self.commit("approved")
+        clone = self.clone()
+        self.git("commit", "--allow-empty", "-m", "local", cwd=clone)
+        self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
+        self.commit("revision")
+        self.git("fetch", cwd=clone)
+        self.blocked("HANDOFF_UPSTREAM_PROGRESS", root=clone)
+
+    def test_amending_a_pushed_commit_is_not_upstream_work(self) -> None:
+        self.repository()
+        self.author()
+        self.commit("draft")
+        clone = self.clone()
+        digest = self.status(root=clone)["snapshot"]["snapshot_digest"]
+        self.cli("approve", NAME, "--expected-snapshot", digest, root=clone)
+        self.git("commit", "-a", "--amend", "-m", "approved", cwd=clone)
+        data = self.ready(root=clone)
+        self.assertGreater(data["worktree"]["upstream_only_commits"], 0)
+        self.assertEqual(data["next_step"], "continue_task")
 
     def test_rebased_branch_is_not_mistaken_for_upstream_work(self) -> None:
         self.shared()
@@ -593,6 +823,65 @@ class ParallelRegressions(ParallelCase):
         with patch.dict(os.environ, PATH="/nonexistent"):
             self.assertEqual(invoke(tree, complete)[0], 1)
         self.assertEqual(self.git("status", "--porcelain", cwd=tree), "")
+
+    def test_only_one_result_of_a_task_is_integrated(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        first = self.worker(item, {"a.txt": "one\n"}, base=base)
+        again = {**item, "branch": item["branch"] + "-2"}
+        second = self.worker(again, {"a.txt": "two\n"}, base=base)
+        self.git("merge", "--no-ff", "-m", "T1", second)
+        batch = self.batch()
+        states = {row["branch"]: row["state"] for row in batch["worker_branches"]}
+        self.assertEqual(states, {item["branch"]: "superseded",
+                                  again["branch"]: "merged_not_recorded"})
+        self.assertEqual(batch["next_step"], "resolve_worker_results")
+        self.check(item, first, base, error="PARALLEL_RESULT_SUPERSEDED")
+        self.assertEqual(self.check(again, second, base)["next_step"], "verify_and_complete")
+
+    def test_running_worker_keeps_its_scope_in_the_next_batch(self) -> None:
+        plan = self.start(
+            "- `T1`：前置 無；範圍 `a.txt`\n- `T2`：前置 `T1`；範圍 `b.txt`\n"
+            "- `T3`：前置 無；範圍 `b.txt`\n- `T4`：前置 無；範圍 `c.txt`\n", count=4)
+        items = {item["task_id"]: item for item in plan["ready"]}
+        self.assertEqual(list(items), ["T1", "T3", "T4"])
+        base = plan["base_commit"]
+        self.git("branch", items["T3"]["branch"], base)
+        self.git("merge", "--no-ff", "-m", "T1",
+                 self.worker(items["T1"], {"a.txt": "one\n"}, base=base))
+        self.finish(1)
+        batch = self.batch()
+        self.assertEqual([item["task_id"] for item in batch["ready"]], ["T3", "T4"])
+        self.assertEqual(batch["deferred"],
+                         [{"task_id": "T2", "reason": "scope_overlap", "waits_for": ["T3"]}])
+        # Removing the assignment releases its files.
+        self.git("branch", "-D", items["T3"]["branch"])
+        self.assertEqual([item["task_id"] for item in self.batch()["ready"]], ["T2", "T4"])
+
+    def test_scope_covers_every_commit_not_only_the_final_difference(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        tree = self.root.parent / "w"
+        self.git("worktree", "add", "-b", item["branch"], str(tree), base)
+        for name, action in (("outside.txt", "write"), ("a.txt", "write"), ("outside.txt", "rm")):
+            (tree / name).unlink() if action == "rm" else (tree / name).write_text("x\n")
+            self.git("add", "-A", cwd=tree)
+            self.git("commit", "-m", name, cwd=tree)
+        self.check(item, self.git("rev-parse", "HEAD", cwd=tree), base,
+                   error="PARALLEL_SCOPE_VIOLATION")
+
+    def test_delivered_result_comes_before_sequential_work(self) -> None:
+        plan = self.start()
+        base = plan["base_commit"]
+        self.assertEqual(plan["next_step"], "assign_ready_tasks")
+        for item, files in zip(plan["ready"], ({"a.txt": "1\n"}, {"lib/x.py": "2\n"})):
+            result = self.worker(item, files, base=base)
+            if item["task_id"] == "T1":
+                self.git("merge", "--no-ff", "-m", "T1", result)
+                self.finish(1)
+        batch = self.batch()
+        self.assertEqual((batch["execution"], batch["next_step"]),
+                         ("sequential", "resolve_worker_results"))
 
     def test_handoff_in_a_worker_worktree_points_to_the_coordinator(self) -> None:
         item = self.start()["ready"][0]

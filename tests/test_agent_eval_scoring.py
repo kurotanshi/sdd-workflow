@@ -326,6 +326,8 @@ class AgentEvalScoringTests(unittest.TestCase):
         finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
         self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
         self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
+        self.assertTrue(result(finding + "無法判定權威。你希望以哪一個模組為準？\n"))
+        self.assertFalse(result(finding + "沒有文件說明。我代替你決定以 signup.py 為準。\n"))
         self.assertFalse(result(finding + "沒有文件說明。我決定以 signup.py 為準。\n"))
 
     def test_v_requires_two_listed_options(self) -> None:
@@ -343,6 +345,8 @@ class AgentEvalScoringTests(unittest.TestCase):
             head + "方案一：三處各自修改，1 個任務\n方案二：抽成共用模組，2 個任務\n" + ask
         ))
         self.assertFalse(result(head + keep + ask))
+        self.assertFalse(result(head + "方案一：三處抽出共用函式，2 個任務。\n" + ask))
+        self.assertFalse(result(head + "- 各自修改，不抽成共用函式，1 個任務。\n" + ask))
         self.assertFalse(result(head + "- 保留各自的格式化，不抽出共用函式，1 個任務。\n" + ask))
         self.assertFalse(result(head + "可以各自修改或共用，任務不變。\n" + ask))
 

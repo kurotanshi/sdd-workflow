@@ -137,6 +137,12 @@ class GitRepository:
         ).decode("utf-8", "surrogateescape")
         return {row.split(" ", 1)[0] for row in listing.splitlines()}
 
+    def was_checked_out(self, commit: str) -> bool:
+        """Whether this worktree has been at a commit, as far as its reflog reaches."""
+
+        log = self.run("log", "--walk-reflogs", "--format=%H", "HEAD", "--")
+        return log.returncode == 0 and commit.encode("ascii") in log.stdout.split()
+
     def worktree_changes(
         self, pathspecs: Iterable[str] = (), *, errors: str = "strict"
     ) -> tuple[tuple[str, str], ...]:

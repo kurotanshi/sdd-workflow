@@ -15,10 +15,17 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from .active_metadata import ActiveMetadata, ActiveMetadataError, parse_active_metadata
+from .active_metadata import (
+    UNAPPROVED,
+    ActiveMetadata,
+    ActiveMetadataError,
+    parse_active_metadata,
+)
 from .approval import (
     ApprovalManifestError,
     approval_manifest_sha256,
+    compare_approval_manifests,
+    parse_approval_manifest,
     project_approval_manifest,
     serialize_approval_manifest,
 )
@@ -47,7 +54,6 @@ from .transitions import (
 
 
 _REPORTED_PATHS = 20
-_DECISIONS = frozenset({"accept", "withdraw-acceptance"})
 _CONFLICT_CODES = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
 
 
@@ -177,6 +183,8 @@ def _staged_closure(
     ]
     if paths.workflow == IN_PLACE_WORKFLOW and record.command == "archive":
         arguments.append("--local-closure")
+    if paths.workflow == IN_PLACE_WORKFLOW and record.command == "abandon":
+        arguments += ["--confirmed-change-id", str(json.loads(raw)["change_id"])]
     return _staged(
         {
             "kind": record.command, "operation_id": json.loads(raw)["last_operation"]["operation_id"],
@@ -343,27 +351,23 @@ def upstream_progress(paths: ProposalPaths, worktree: dict[str, Any]) -> bool:
         return False
     try:
         repository = GitRepository(paths.project_root)
-        proposal, tasks = repository.relative(paths.proposal), repository.relative(paths.tasks)
+        proposal = repository.relative(paths.proposal)
         names = [f"{repository.relative(paths.directory)}/{name}" for name in ARTIFACT_NAMES]
         theirs = repository.entries("@{upstream}", names)
         if not worktree["unpushed_commits"]:
             return theirs != repository.entries("HEAD", names)
-        # Diverged history may only be rebased, which keeps every earlier version
-        # of these files. A version never seen here is work done elsewhere.
+        # Diverged history may only have been rebased or amended here. A version of
+        # these files that this worktree never had is work done elsewhere, and
+        # rewriting local history never legitimately drops a completed task.
+        if repository.was_checked_out(repository.commit("@{upstream}")):
+            tasks = repository.blob("@{upstream}", repository.relative(paths.tasks)) or b""
+            done = _progress(tasks.decode("utf-8"))
+            return bool(done - _progress(paths.tasks.read_text("utf-8")))
         if theirs[proposal].oid is None:
             shared = repository.text("merge-base", "HEAD", "@{upstream}")
             return repository.entries(shared, [proposal])[proposal].oid is not None
         known = repository.history_blobs("HEAD", names)
-        unknown = {name for name, item in theirs.items() if item.oid and item.oid not in known}
-        if proposal in unknown:
-            return True
-        if unknown:
-            metadata = repository.relative(paths.directory / ".sdd/metadata.json")
-            raw = repository.blob("@{upstream}", metadata)
-            if raw is not None and parse_active_metadata(raw).operation_kind in _DECISIONS:
-                return True
-        theirs_done = _progress((repository.blob("@{upstream}", tasks) or b"").decode("utf-8"))
-        return bool(theirs_done - _progress(paths.tasks.read_text("utf-8")))
+        return any(item.oid and item.oid not in known for item in theirs.values())
     except (GitEvidenceError, ValueError):
         return False
 
@@ -397,6 +401,63 @@ def progress_elsewhere(
         if same and missing:
             ahead.append(item["path"])
     return ahead
+
+
+def approval_elsewhere(
+    paths: ProposalPaths, worktrees: list[dict[str, Any]], change_id: str | None
+) -> list[dict[str, Any]]:
+    """Worktrees where this same change has an approval this one does not follow from.
+
+    An approval found in this branch's own history is older and needs no choice.
+    """
+
+    if not worktrees or change_id is None:
+        return []
+    repository = GitRepository(paths.project_root)
+    prefix = repository.relative(paths.project_root)
+    own = _approval(paths.directory)
+    found = []
+    for item in worktrees:
+        if str(item["branch"]).startswith(WORKER_BRANCH_ROOT + "/"):
+            continue
+        directory = Path(item["path"]) / prefix / item["proposal"]
+        other = _approval(directory)
+        if other is None or other[0].change_id != change_id or other[1] is None:
+            continue
+        differences: list[dict[str, Any]] = []
+        if own is not None and own[1] == other[1]:
+            # The same text is approved in both; only a revision opened there is news.
+            if not (own[0].approval_state, other[0].approval_state) == ("active", "invalidated"):
+                continue
+        else:
+            manifest = f"{repository.relative(paths.directory)}/.sdd/approval-manifest.json"
+            blob = repository.text("hash-object", str(directory / ".sdd/approval-manifest.json"))
+            head = repository.run("rev-parse", "--verify", "--quiet", "HEAD")
+            if head.returncode == 0 and blob in repository.history_blobs("HEAD", [manifest]):
+                continue
+            if own is not None and own[1] is not None:
+                differences = [
+                    difference.to_dict() for difference in compare_approval_manifests(
+                        parse_approval_manifest(own[1]), parse_approval_manifest(other[1])
+                    )
+                ]
+        found.append({
+            "path": item["path"], "branch": item["branch"],
+            "approval_state": other[0].approval_state, "differences": differences,
+        })
+    return found
+
+
+def _approval(directory: Path) -> tuple[ActiveMetadata, bytes | None] | None:
+    try:
+        metadata = parse_active_metadata((directory / ".sdd/metadata.json").read_bytes())
+        manifest = directory / ".sdd/approval-manifest.json"
+        raw = manifest.read_bytes() if metadata.approval_state != UNAPPROVED else None
+        if raw is not None:
+            parse_approval_manifest(raw)
+    except (OSError, ValueError):
+        return None
+    return metadata, raw
 
 
 def other_worktrees(project_root: Path, short_name: str) -> list[dict[str, Any]]:

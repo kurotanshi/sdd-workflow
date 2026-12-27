@@ -89,6 +89,8 @@ class InterruptionTests(HandoffCase):
             arguments += ["--summary=中斷測試"]
         if command == "archive" and workflow != "legacy":
             arguments.append("--local-closure")
+        if command == "abandon" and workflow != "legacy":
+            arguments += ["--confirmed-change-id", status["change"]["change_id"]]
         return arguments
 
     def kill(self, writes: int, arguments: list[str]) -> None:

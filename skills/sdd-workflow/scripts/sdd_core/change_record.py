@@ -151,8 +151,9 @@ def describe_change(paths: ProposalPaths) -> ChangeRecord:
         if integrated and delivery["delivery"]["reasons"]:
             raise TransitionError(
                 "AMBIGUOUS_STATE", "inspect_machine_metadata",
-                "The change is integrated, but this copy of its record was edited; restore "
-                f"it from {metadata.acceptance['target_ref']}: {paths.directory}",
+                "The change is integrated, but its record was edited afterwards here or on "
+                f"the target; restore {paths.relative} from commit "
+                f"{delivery['delivery']['integrated_commit']}",
             )
         if integrated:
             # Completed history needs the same local evidence that acceptance did.

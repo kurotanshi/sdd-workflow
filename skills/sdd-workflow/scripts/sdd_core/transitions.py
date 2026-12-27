@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -321,6 +322,8 @@ def complete_task(
     expected_snapshot: str,
     task_number: int,
     expected_task_digest: str,
+    *,
+    before_write: Callable[[], None] | None = None,
 ) -> TransitionResult:
     operation_id = complete_task_operation_id(
         expected_snapshot, task_number, expected_task_digest
@@ -351,6 +354,8 @@ def complete_task(
             "refresh_status",
             f"Task {task_number} is already completed without matching retry evidence",
         )
+    if before_write is not None:
+        before_write()
     after_tasks = tuple(
         replace(item, completed=True) if item.ordinal == task_number else item
         for item in model.tasks
@@ -700,12 +705,15 @@ def _prepare_approval_targets(
             # First approval of a managed draft. A manifest left by an interrupted
             # attempt never took effect, so the current approval replaces it.
             return
-    if (
-        not establish_manifest and not metadata_path.exists()
-        and not any(item.completed for item in model.tasks)
-    ):
+    if not establish_manifest and not metadata_path.exists():
         # Metadata is written before the status, so this approval never took effect.
-        return
+        # Only the completed tasks it saw still bind the next one.
+        completed = [item for item in model.tasks if item.completed]
+        staged_tasks = (
+            parse_approval_manifest(manifest_path.read_bytes()).tasks if completed else ()
+        )
+        if all(staged_tasks[item.ordinal - 1:item.ordinal] == (item.text,) for item in completed):
+            return
     if not manifest_path.is_file() or not metadata_path.is_file():
         if manifest_path.exists() and manifest_path.read_bytes() != new_manifest_bytes:
             raise _metadata_mismatch("Staged Approval Manifest does not match this operation")
@@ -747,6 +755,15 @@ def _prepare_approval_targets(
             "Draft managed fields differ from the authorized revision state",
             data={"differences": [item.to_dict() for item in drift]},
         )
+
+
+def approval_started(paths: ProposalPaths, model: CanonicalProposal) -> bool:
+    """Whether exactly this text already entered an approval, perhaps in an older release."""
+
+    manifest = paths.directory / ".sdd/approval-manifest.json"
+    return manifest.is_file() and not manifest.is_symlink() and manifest.read_bytes() == (
+        serialize_approval_manifest(project_approval_manifest(model))
+    )
 
 
 def _same_managed_write(staged: bytes, expected: bytes) -> bool:

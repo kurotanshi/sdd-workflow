@@ -13,9 +13,11 @@ import json
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Any
 
 from .active_metadata import ActiveMetadata, parse_active_metadata, serialize_active_metadata
+from .approval import approval_manifest_sha256
 from .atomic_write import atomic_replace_bytes
 from .discovery import IN_PLACE_WORKFLOW, ProposalPaths
 from .git_state import ARTIFACT_NAMES, GitEvidenceError, GitRepository, TreeEntry
@@ -229,10 +231,9 @@ def evaluate_delivery(
     if not snapshot_matches:
         delivery["reasons"].append("proposal_snapshot_changed")
     delivery["reasons"] = sorted(set(delivery["reasons"]))
-    if delivery["integrated_commit"] is not None and delivery["reasons"] in (
-        [], ["proposal_snapshot_changed"]
-    ):
-        # A local edit cannot undo history; the caller reports the changed record.
+    if delivery["integrated_commit"] is not None:
+        # A later edit, here or on the target, cannot undo history. The caller
+        # reports the contradiction and never offers the acceptance again.
         delivery["state"] = "integrated"
     else:
         delivery["integrated_commit"] = delivery["integrated_on"] = None
@@ -265,18 +266,19 @@ def _evaluate_target(
         record["record_tracked"] or not accepted or _record_tracked(repository, paths)
     )
 
-    def matches(commit: str) -> bool:
-        return _record_matches(repository, paths, commit, metadata_path, metadata, record)
+    def problem(commit: str) -> str | None:
+        return _record_problem(repository, paths, commit, metadata_path, metadata, record)
 
     # Product and record must hold in one target tree: found apart, the product
     # may already have been reverted before the proposal was copied.
-    product_seen = record_seen = unaccepted = present = clean = recorded = False
+    product_seen = record_seen = unaccepted = present = recorded = False
+    clean = record_clean = False
     integrated = None
     record_paths = [repository.relative(paths.directory / name) for name in ARTIFACT_NAMES]
     watched = [*accepted, *record_paths] if record_required else accepted
     for commit in repository.first_parent_commits(base, tip, watched):
         recorded_before = recorded
-        recorded = record_required and matches(commit)
+        recorded = record_required and problem(commit) is None
         extra = any(
             item.path not in accepted
             for item in _product_changes(repository, paths, f"{commit}^1", commit)
@@ -284,31 +286,34 @@ def _evaluate_target(
         record_seen = record_seen or recorded
         holds = repository.entries(commit, accepted) == accepted if accepted else recorded
         # Whatever arrived together with the product or its record was either
-        # accepted or makes this integration unproven until it is applied anew.
+        # accepted or makes this integration unproven until that part is applied anew.
         if holds and not present:
             clean = not extra
-        elif recorded and not recorded_before and extra:
-            clean = False
+        if recorded and not recorded_before:
+            record_clean = not extra
         present = holds
         if not holds:
             continue
-        unaccepted = unaccepted or not clean
+        unaccepted = unaccepted or not clean or recorded and not record_clean
         product_seen = product_seen or clean
-        if clean and (recorded or not record_required):
+        if clean and (recorded and record_clean or not record_required):
             integrated = commit
             break
     if record_required:
         delivery["record_on_target"] = record_seen
+        at_tip = problem(tip)
         if not record_seen:
-            reasons.append("acceptance_record_missing_on_target")
-        elif repository.blob(tip, metadata_path) is not None and not matches(tip):
-            # A revert may remove the record without undoing the historical fact;
-            # only contradictory evidence at the tip is a conflict.
-            reasons.append("acceptance_record_conflict")
+            reasons.append(
+                at_tip if at_tip == "approval_evidence_missing_on_target"
+                else "acceptance_record_missing_on_target"
+            )
+        elif at_tip == "acceptance_record_conflict":
+            # Later removal does not undo the historical fact; contradiction does.
+            reasons.append(at_tip)
     if integrated is None:
-        if product_seen and record_seen:
+        if product_seen and record_seen and not unaccepted:
             reasons.append("product_and_record_not_integrated_together")
-        elif not product_seen:
+        elif unaccepted or not product_seen:
             reasons.append(
                 "unaccepted_changes_in_integration" if unaccepted else "accepted_product_not_found"
             )
@@ -326,29 +331,40 @@ def _record_tracked(repository: GitRepository, paths: ProposalPaths) -> bool:
     ))
 
 
-def _record_matches(
+def _record_problem(
     repository: GitRepository,
     paths: ProposalPaths,
     commit: str,
     metadata_path: str,
     metadata: ActiveMetadata,
     record: dict[str, Any],
-) -> bool:
+) -> str | None:
+    """Name what one target commit lacks to prove the acceptance by itself."""
+
     raw = repository.blob(commit, metadata_path)
     if raw is None:
-        return False
+        return "acceptance_record_missing_on_target"
+    proposal = repository.blob(commit, repository.relative(paths.proposal))
+    tasks = repository.blob(commit, repository.relative(paths.tasks))
+    manifest = repository.blob(
+        commit, repository.relative(paths.directory / ".sdd/approval-manifest.json")
+    )
     try:
         stored = parse_active_metadata(raw)
     except ValueError:
-        return False
-    if stored.change_id != metadata.change_id or stored.acceptance != record:
-        return False
-    proposal = repository.blob(commit, repository.relative(paths.proposal))
-    tasks = repository.blob(commit, repository.relative(paths.tasks))
-    return (
-        proposal is not None and tasks is not None
-        and build_snapshot(proposal, tasks).to_dict() == record["source_snapshot"]
-    )
+        return "acceptance_record_conflict"
+    snapshot = record["source_snapshot"]
+    if (
+        stored.change_id != metadata.change_id or stored.acceptance != record
+        or manifest is not None
+        and approval_manifest_sha256(manifest) != metadata.manifest_sha256
+        or proposal is not None and sha256(proposal).hexdigest() != snapshot["proposal_sha256"]
+        or tasks is not None and sha256(tasks).hexdigest() != snapshot["tasks_sha256"]
+    ):
+        return "acceptance_record_conflict"
+    if proposal is None or tasks is None:
+        return "acceptance_record_missing_on_target"
+    return None if manifest is not None else "approval_evidence_missing_on_target"
 
 
 def validate_acceptance(value: object) -> dict[str, Any]:

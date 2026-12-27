@@ -34,6 +34,7 @@ _ROW = re.compile(
 # Older proposals may use the same heading for ordinary prose.
 _ROW_START = re.compile(r"^`?T[1-9][0-9]?\b")
 _BRANCH = re.compile(r"/(?P<id>T[1-9][0-9]?)-(?P<dispatch>[0-9a-f]{12})(?:-[0-9]+)?$")
+_OUTSTANDING = frozenset({"delivered", "merged_not_recorded", "not_delivered"})
 _QUOTED = re.compile(r"`([^`]+)`")
 
 
@@ -198,9 +199,13 @@ def in_scope(path: str, scope: tuple[str, ...]) -> bool:
 
 
 def ready_batch(
-    plan: tuple[PlannedTask, ...]
+    plan: tuple[PlannedTask, ...], assigned: frozenset[str] = frozenset()
 ) -> tuple[list[PlannedTask], list[dict[str, Any]]]:
-    """Choose, in task order, unblocked tasks whose write scopes do not overlap."""
+    """Choose, in task order, unblocked tasks whose write scopes do not overlap.
+
+    A task that already has a worker keeps its scope until it is completed or its
+    worker branch is removed, so a later batch never assigns the same files twice.
+    """
 
     done = {item.task_id for item in plan if item.task.completed}
     done |= {name for item in plan for name in item.needs} - {item.task_id for item in plan}
@@ -213,8 +218,13 @@ def ready_batch(
         if waiting:
             deferred.append({"task_id": item.task_id, "reason": "dependency", "waits_for": waiting})
             continue
+        held = [
+            other for other in plan
+            if other.task_id in assigned and not other.task.completed
+            and item.task_id not in assigned
+        ]
         clash = [
-            other.task_id for other in ready
+            other.task_id for other in dict.fromkeys((*held, *ready))
             if any(overlaps(a, b) for a in item.scope for b in other.scope)
         ]
         if clash:
@@ -273,7 +283,6 @@ def describe_plan(
         reasons.append("not_enabled")
     elif model.status != "approved":
         reasons.append("not_approved")
-    ready, deferred = ready_batch(plan or ())
     base = None
     branches: list[dict[str, Any]] = []
     try:
@@ -285,13 +294,23 @@ def describe_plan(
         branches = _worker_branches(repository, paths, model, plan or (), base)
     except (GitEvidenceError, ValueError):
         reasons.append("git_unavailable")
+    ready, deferred = ready_batch(
+        plan or (), frozenset(row["task_id"] for row in branches if row["state"] in _OUTSTANDING)
+    )
     if plan is not None and len(ready) < 2:
         reasons.append("no_parallel_batch")
     parallel = not reasons
+    states = {row["state"] for row in branches}
+    if states & {"delivered", "merged_not_recorded"} or not parallel and "not_delivered" in states:
+        # Finished or running work comes first, whichever mode follows.
+        step = "resolve_worker_results"
+    else:
+        step = "assign_ready_tasks" if parallel else "work_sequentially"
     return {
         "short_name": paths.directory.name,
         "execution": "parallel" if parallel else "sequential",
         "sequential_reasons": reasons,
+        "next_step": step,
         "base_commit": base,
         "tasks": [item.to_dict() for item in plan or ()],
         "ready": [
@@ -347,6 +366,10 @@ def _worker_branches(
             "task_id": item.task_id if item else None,
             "base_commit": base if dispatch else None, "dispatch_id": dispatch,
         })
+    integrated = {row["task_id"] for row in rows if row["state"] == "merged_not_recorded"}
+    for row in rows:
+        if row["task_id"] in integrated and row["state"] in {"delivered", "not_delivered"}:
+            row["state"] = "superseded"
     return rows
 
 
@@ -458,6 +481,15 @@ def check_result(
                 "The result does not continue from the assigned base commit",
             )
         merged = _is_ancestor(repository, result_commit, head)
+        integrated = [
+            row["branch"] for row in _worker_branches(repository, paths, model, plan, head)
+            if row["task_id"] == task_id and row["state"] == "merged_not_recorded"
+        ]
+        if integrated and not merged:
+            raise TransitionError(
+                "PARALLEL_RESULT_SUPERSEDED", "verify_integrated_result",
+                f"Another result of {task_id} is already merged: {', '.join(integrated)}",
+            )
         # Integration merges from the common ancestor. Unless that is the
         # assigned base, the merge changes files this comparison never shows.
         if (
@@ -473,6 +505,14 @@ def check_result(
         prefix = repository.relative(paths.project_root)
         prefix = "" if prefix == "." else prefix + "/"
         changed = [entry.path for entry in repository.diff(base_commit, result_commit)]
+        # Integration keeps every commit, so a change undone later still counts.
+        touched = {
+            entry.path
+            for commit in repository.text(
+                "rev-list", f"{base_commit}..{result_commit}"
+            ).splitlines()
+            for entry in repository.diff(f"{commit}^1", commit)
+        }
     except (GitEvidenceError, ValueError) as error:
         raise TransitionError(
             "PARALLEL_RESULT_UNAVAILABLE", "recheck_worker_result",
@@ -484,7 +524,7 @@ def check_result(
             f"The result of {task_id} contains no committed change",
         )
     outside = [
-        path for path in changed
+        path for path in sorted(touched)
         if not path.startswith(prefix) or not in_scope(path[len(prefix):], item.scope)
     ]
     if outside:

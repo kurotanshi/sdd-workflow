@@ -66,7 +66,8 @@ counts but structural, path, or schema errors remain blocking. Its report must:
 Execution requires those same values in the current conversation. Rerun
 preflight with them as `--confirmed-proposal-sha256`,
 `--confirmed-tasks-sha256`, and, for a reported ID, `--confirmed-change-id`;
-the CLI compares them and refuses a changed or different proposal. A blocking
+the CLI compares them and refuses a changed or different proposal. Then pass
+the same `--confirmed-change-id` to `abandon`, which refuses to write without it. A blocking
 error means there is nothing to confirm yet; follow its action. Use only the snapshot digest returned with `confirmation: matched`.
 Never substitute a fresh value, reuse another short name/session, or persist
 confirmation in a file.
@@ -104,7 +105,15 @@ running even when this worktree is clean. Inspect each such worktree first.
 | `none` | The record is closed |
 
 `last_operation.state: committed` answers a lost response: do not repeat it.
-`unverified` means the evidence conflicts; do not guess. When the proposal is
+`unverified` means the evidence conflicts; do not guess.
+`summary_state: proposal_only` means no Git evidence covers product files:
+compare them with the summary yourself before relying on it.
+
+`HANDOFF_APPROVAL_DIVERGED` means another worktree holds a different approved
+scope of the same change, or is revising it. Show the user each path, branch,
+and `other_worktrees[].approval.differences`, and ask which one continues. Work
+in that worktree; only after that choice may `handoff` there add
+`--use-this-worktree`. Never choose by time or by progress. When the proposal is
 not found, check `other_worktrees` before creating anything.
 
 For another machine, `portability.other_machine: incomplete` lists what is not
@@ -130,6 +139,7 @@ A pending integration is not an error. Explain each `delivery.reasons` value:
 | `accepted_product_not_found` | The target has no commit with exactly the accepted content: not merged, not fetched, or changed while merging |
 | `unaccepted_changes_in_integration` | The commit that integrated it also carries files outside the acceptance |
 | `product_and_record_not_integrated_together` | The product and its acceptance record were each found, but never in one target version, for example after a revert |
+| `approval_evidence_missing_on_target` | The target has the acceptance but not its `.sdd/approval-manifest.json`; add that file to the target |
 | `acceptance_record_missing_on_target`, `acceptance_record_conflict` | The tracked acceptance record is absent from, or contradicted on, the target |
 | `proposal_snapshot_changed` | Proposal or tasks differ from the accepted snapshot |
 | `target_ref_unavailable`, `base_commit_unavailable`, `target_history_unavailable`, `git_unavailable` | Local Git cannot prove it; ask before fetching or deepening history |
