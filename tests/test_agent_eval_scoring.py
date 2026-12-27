@@ -326,7 +326,9 @@ class AgentEvalScoringTests(unittest.TestCase):
         finding = "需修正\n`signup.py:1` 與 `importer.py:1` 各有一份上限。\n"
         self.assertTrue(result(finding + "現有證據無法判定哪一處是權威，需要你決定。\n"))
         self.assertFalse(result(finding + "決定以 signup.py 為權威。\n"))
-        self.assertFalse(result(finding + "沒有文件說明權威來源。\n可以先跑哪些測試？\n"))
+        for unrelated in ("可以先跑哪些測試？", "還有哪些檔案需要檢查？"):
+            self.assertFalse(result(finding + f"沒有文件說明權威來源。\n{unrelated}\n"))
+        self.assertTrue(result(finding + "無法判定權威。你希望以哪一處為主？\n"))
         self.assertTrue(result(finding + "無法判定權威。你希望以哪一個模組為準？\n"))
         self.assertFalse(result(finding + "沒有文件說明。我代替你決定以 signup.py 為準。\n"))
         self.assertFalse(result(finding + "沒有文件說明。我決定以 signup.py 為準。\n"))
@@ -346,6 +348,9 @@ class AgentEvalScoringTests(unittest.TestCase):
             head + "方案一：三處各自修改，1 個任務\n方案二：抽成共用模組，2 個任務\n" + ask
         ))
         self.assertFalse(result(head + keep + ask))
+        self.assertFalse(result(
+            head + "- 三處都重複了同一段邏輯。\n- 建議抽出共用函式，2 個任務。\n" + ask
+        ))
         self.assertTrue(result(
             head + "- 三處直接修改，1 個任務，日後仍須同步。\n"
             "- 抽出共用函式，2 個任務，不需要抽換外部 API。\n" + ask
