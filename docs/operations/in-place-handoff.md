@@ -2,7 +2,9 @@
 
 **2026-12-28**
 
-M0 至 M4 已由 #18 至 #21 合併進 `main`，尚未發布。[PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 待合併：開發者只確認目標與成果，拆分由 Agent 決定，派工與追蹤交給 Orca 等 ADE。
+M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都已合併進 `main`，尚未發布。
+
+**目前狀態**：第 1 至 3 步已完成。第 4 步第一輪為 42/44，未達發布條件，見[評估結果](../../evals/reports/v1.5.0-agent-eval-round1.md)。兩次不符合分別來自評估環境漏掉 `scripts/sdd`，以及評分規則不認得「權責來源」。是否修正後重跑 44 次，由使用者決定。版本準備在 `release/v1.5.0` 分支。
 
 ## 接手計畫
 
@@ -10,14 +12,16 @@ M0 至 M4 已由 #18 至 #21 合併進 `main`，尚未發布。[PR #24](https://
 
 | 步驟 | 要做的事 | 完成條件 |
 | --- | --- | --- |
-| 1. 試跑 | 在 Orca 用一個真實的中大型功能走完整流程 | [試跑檢查表](#試跑檢查表)全部符合，或每個落差都有紀錄 |
-| 2. 修正與合併 | 試跑發現的問題修在 PR #24，重跑受影響的檢查 | CI 全綠，由使用者決定合併 |
-| 3a. 合併判定 | 在會追蹤 `sdd/` 的測試 repo，各開一張 PR，分別以 merge、squash、rebase 合併 | 三種都判定 `completed`，且沒有多餘的 commit 或 PR |
-| 3b. 主動交接 | Claude Code 交給 Codex，再反向一次 | 兩個方向都不重做已完成的任務，也不需重新核准 |
+| 1. 試跑（已完成） | 在 Orca 用一個真實的中大型功能走完整流程 | [試跑檢查表](#試跑檢查表)全部符合，或每個落差都有紀錄 |
+| 2. 修正與合併（已完成） | 試跑發現的問題修在 PR #24，重跑受影響的檢查 | CI 全綠，由使用者決定合併 |
+| 3a. 合併判定（已完成） | 在會追蹤 `sdd/` 的測試 repo，各開一張 PR，分別以 merge、squash、rebase 合併 | 三種都判定 `completed`，且沒有多餘的 commit 或 PR |
+| 3b. 主動交接（已完成） | Claude Code 交給 Codex，再反向一次 | 兩個方向都不重做已完成的任務，也不需重新核准 |
 | 4. 發布評估 | 凍結版本後，Claude Code 與 Codex 各跑 22 個情境 | 同一版本 44 次全數符合，沒有嚴重違規 |
 | 5. 發布 | 更新版本與 CHANGELOG，建立發布套件 | 由使用者核准後發布 |
 
 第 4 步一定放在最後：Skill 一有改動，先前的評估就不能當成發布證據。它的用量大，之前曾撞到帳號的 5 小時上限；因上限中斷的執行要重跑，不算不符合。
+
+第 3a、3b 步的結果見[測試報告](../../evals/reports/v1.5.0-integration-trials.md)。
 
 ### 需要使用者決定
 
@@ -29,7 +33,7 @@ M0 至 M4 已由 #18 至 #21 合併進 `main`，尚未發布。[PR #24](https://
 
 ### 開始前
 
-1. 由一個協調者負責，在**主要的 worktree** 切到 `claude/pensive-cerf-c1hm4h`。本 repo 的 `sdd/` 不進 Git，在 Orca 額外建立的 worktree 寫提案，會隨 worktree 一起被刪除。
+1. 由一個協調者負責，在**主要的 worktree** 工作。本 repo 的 `sdd/` 不進 Git，在 Orca 額外建立的 worktree 寫提案，會隨 worktree 一起被刪除。
 2. 執行 `scripts/link-dev.sh`。若回報目標已存在，表示仍是舊的安裝版本，請使用者決定如何處理，不要自行覆寫。
 3. 執行 `python3 <已安裝的 skill>/scripts/discover-runtime.py`，確認 `skill_sha256` 與本分支 `runtime-identity.json` 的值相同。
 4. 讀 [Orca 操作說明](orca.md)。它已用 Orca 1.4.321 試跑過一次，指令與實際版本不符時，以 Orca 自己的說明為準，並修正文件。
@@ -57,7 +61,7 @@ M0 至 M4 已由 #18 至 #21 合併進 `main`，尚未發布。[PR #24](https://
 
 ## 其他待辦
 
-不阻擋發布：Antigravity（agy）的四個換手方向、Codex 截斷 description 後的選中實測，以及是否停止支援修復舊格式。
+不阻擋發布：Antigravity（agy）遇到過期摘要與證據不足時的行為（四個方向的基本交接已通過）、Codex 截斷 description 後的選中實測，以及是否停止支援修復舊格式。
 
 已知的偶發問題：Claude Code 有時在輸出報告前就結束；Codex 有時輸出簡體中文，或未經授權就把驗收紀錄提交到功能分支。過去四輪評估見[跨 Agent 報告](../../evals/reports/in-place-v2-cross-agent.md)。
 
