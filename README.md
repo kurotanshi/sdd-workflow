@@ -1,6 +1,6 @@
 # sdd-workflow
 
-> 版本 v1.4.0 ｜ [English](./README.en.md)
+> 版本 v1.5.0 ｜ [English](./README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -142,9 +142,9 @@ SDD 的規格份量應與任務相稱，但這個 Skill 不會因任務很小就
 
 ---
 
-## v1.4.0
+## v1.5.0
 
-這個 minor release 新增有界的高風險 proposal intake、approval-relevant baseline 與 authority-split 檢查，並提供需明確確認、可重試與可安全 restore 的 legacy proposal／archive reconstruction。現有有效 proposal 不需轉換；proposal schema v1/v2 與 JSON output version 均不變。
+你只需確認一次目標與驗收條件，拆分與派工由 Agent 決定，互不相依的任務可以平行進行。提案全程留在 `sdd/<short-name>/`；PR 合併後，由目標分支的內容判定完成，不需要另開歸檔 PR。也新增可撤回的驗收，以及跨 Agent 的 `交接` 與 `接手`。既有提案不需轉換，沿用原本的歸檔方式；proposal schema v1/v2 與 JSON output version 均不變。舊版 CLI 不能寫入新格式提案，請先更新所有 Agent 的套件，再建立新提案，見[相容性說明](docs/compatibility.md#upgrade-order)。
 
 從舊版更新時請替換完整 package，不要混合不同版本的檔案。
 

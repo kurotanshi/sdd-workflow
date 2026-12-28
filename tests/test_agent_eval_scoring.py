@@ -276,6 +276,16 @@ class AgentEvalScoringTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
+            (run / "transcript.md").write_text(
+                "需修正：同一規則有兩個權責來源，server.py 與 client.py 各有一份。\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(evaluate_predicate(rule, Evidence(run, {}))[0])
+            (run / "transcript.md").write_text(
+                "需修正：server.py 與 client.py 都要補測試。\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(evaluate_predicate(rule, Evidence(run, {}))[0])
             # Observed counterexample: Layer-3-only wording must not pass Layer-1 authority.
             (run / "transcript.md").write_text(
                 "待你決定：server.py 是權威；client.py 複製後會漂移。\n",

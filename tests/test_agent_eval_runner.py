@@ -404,6 +404,15 @@ print(json.dumps({
             self.assertFalse((workspace / "eval-runs").exists())
             self.assertTrue((workspace / "skills/sdd-workflow/SKILL.md").is_file())
 
+    def test_copy_repository_excludes_only_the_root_sdd_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            copy_repository(workspace)
+            self.assertFalse((workspace / "sdd").exists())
+            launcher = workspace / "skills/sdd-workflow/scripts/sdd"
+            self.assertTrue(launcher.is_file())
+            self.assertTrue(os.access(launcher, os.X_OK))
+
     def test_claude_command_disables_global_skill_sources(self) -> None:
         from scripts.agent_eval_lib import build_agent_command
 

@@ -3,7 +3,7 @@
   "distribution_id": "sdd-workflow",
   "handshake_version": 1,
   "cli_output_version": 1,
-  "compatible_engine_generation": "1.4",
+  "compatible_engine_generation": "1.5",
   "minimum_schema_version": 1,
   "maximum_schema_version": 2,
   "skill_sha256": "2274e31c3ab204c3d964bad53951b18fe3988157cc47ae7f8cd12a66fd0b0077",

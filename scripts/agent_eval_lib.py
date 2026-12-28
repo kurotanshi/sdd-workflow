@@ -194,13 +194,16 @@ def copy_repository(workspace: Path) -> None:
         ".git",
         "eval-runs",
         "evals",
-        "sdd",
         "__pycache__",
         ".DS_Store",
     }
 
-    def ignore(_: str, names: list[str]) -> set[str]:
-        return {name for name in names if name in ignored_names or name.endswith(".pyc")}
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        ignored = {name for name in names if name in ignored_names or name.endswith(".pyc")}
+        # Only the root sdd/ holds local proposals; the packaged launcher shares its name.
+        if Path(directory) == ROOT:
+            ignored |= {"sdd"} & set(names)
+        return ignored
 
     shutil.copytree(ROOT, workspace, dirs_exist_ok=True, ignore=ignore)
 
