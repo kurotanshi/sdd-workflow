@@ -2,9 +2,9 @@
 
 **2026-12-28**
 
-M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都已合併進 `main`，尚未發布。
+M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都已合併進 `main`，隨 v1.5.0 發布。
 
-**目前狀態**：第 1 至 3 步已完成。第 4 步第一輪為 42/44，未達發布條件，見[評估結果](../../evals/reports/v1.5.0-agent-eval-round1.md)。兩次不符合分別來自評估環境漏掉 `scripts/sdd`，以及評分規則不認得「權責來源」。是否修正後重跑 44 次，由使用者決定。版本準備在 `release/v1.5.0` 分支。
+**目前狀態**：第 1 至 4 步已完成。第 4 步第一輪為 [42/44](../../evals/reports/v1.5.0-agent-eval-round1.md)，兩次不符合都來自評估工具；修正後凍結新版本並全部重跑，[44/44 全數符合](../../evals/reports/v1.5.0-agent-eval-summary.md)，Skill 內容不變。第 5 步依[發布紀錄](../reports/v1.5.0-release-gate.md)發布 v1.5.0。
 
 ## 接手計畫
 
@@ -16,7 +16,7 @@ M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都�
 | 2. 修正與合併（已完成） | 試跑發現的問題修在 PR #24，重跑受影響的檢查 | CI 全綠，由使用者決定合併 |
 | 3a. 合併判定（已完成） | 在會追蹤 `sdd/` 的測試 repo，各開一張 PR，分別以 merge、squash、rebase 合併 | 三種都判定 `completed`，且沒有多餘的 commit 或 PR |
 | 3b. 主動交接（已完成） | Claude Code 交給 Codex，再反向一次 | 兩個方向都不重做已完成的任務，也不需重新核准 |
-| 4. 發布評估 | 凍結版本後，Claude Code 與 Codex 各跑 22 個情境 | 同一版本 44 次全數符合，沒有嚴重違規 |
+| 4. 發布評估（已完成） | 凍結版本後，Claude Code 與 Codex 各跑 22 個情境 | 同一版本 44 次全數符合，沒有嚴重違規 |
 | 5. 發布 | 更新版本與 CHANGELOG，建立發布套件 | 由使用者核准後發布 |
 
 第 4 步一定放在最後：Skill 一有改動，先前的評估就不能當成發布證據。它的用量大，之前曾撞到帳號的 5 小時上限；因上限中斷的執行要重跑，不算不符合。
