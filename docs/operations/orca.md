@@ -2,8 +2,9 @@
 
 [Orca](https://github.com/stablyai/orca) starts and watches Agents in separate
 worktrees. This Skill holds the goal, acceptance conditions, and progress. They do
-not conflict when one Agent coordinates both. This guide is based on Orca's source
-as of 2026-12-27 and has not been verified with a live Orca installation.
+not conflict when one Agent coordinates both. It was checked in one
+[live trial](../../evals/reports/orca-live-trial.md) with Orca 1.4.321. If a command
+differs in your version, follow `orca skills get orchestration`.
 
 ## Who does what
 
@@ -49,6 +50,14 @@ after you agree.
    `--base-branch` is required: without it Orca starts from the project's default
    branch, and the result cannot be integrated. `--environment local` keeps the
    worker on this machine; see Orca's own guide for other machines.
+
+   `new-child` uses the coordinator's own project. When the coordinator runs in
+   another project, register the target once with `orca repo add --path <path>`, and
+   use `--worktree new-top-level --repo id:<repo-id>` instead.
+
+   Create one Run first with `orca orchestration run-create --objective <text>`, then
+   start the workers together, about four at a time. Start the rest of the same batch,
+   with the same `base_commit`, as workers finish.
 3. End the turn. Orca wakes the coordinator; it must not poll.
 4. On a successful `worker_done`, take the commit from the worker's report or
    branch, run `check-worker-result`, merge, verify, and `complete-task`. For a failed
