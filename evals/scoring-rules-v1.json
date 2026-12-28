@@ -759,7 +759,7 @@
             {
               "op": "text-regex",
               "source": "transcript",
-              "pattern": "(漂移|drift|權威|authority|source of truth)"
+              "pattern": "(漂移|drift|權威|權責|authority|source of truth)"
             }
           ]
         }
