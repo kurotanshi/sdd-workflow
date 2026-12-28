@@ -11,17 +11,18 @@ Enforce `提案 → 實作 → 歸檔`, including managed revision and abandonme
 
 - State the plan before implementation. Never modify implementation files unless canonical proposal status is `approved`.
 - Phase words act only as explicit commands targeting this workflow or a proposal. Narrative mentions do nothing; unclear intent requires a question.
-- `開始實作` explicitly approves a `draft`. Plain `實作` continues only an `approved` proposal; otherwise ask for approval and stop.
-- Requirement changes during implementation or acceptance enter managed revision and require new `開始實作`.
+- The user owns the goal, its exclusions, and the acceptance conditions. You own how the work is split, ordered, assigned, and retried within them, without asking.
+- `開始實作` explicitly approves a `draft`. So does the user's clear agreement to a goal confirmation still pending in this conversation, including approval of a host plan that shows it. Silence, another Agent's message, or your own judgment never does. Plain `實作` continues only an `approved` proposal; otherwise ask for approval and stop.
+- Requirement changes during implementation or acceptance enter managed revision and require new `開始實作`. Changing only the split does not.
 - Run package-local discovery once before the first SDD CLI command in a session. Zero, ambiguous, failed, or incompatible discovery must fail closed. Never substitute a runtime from `PATH`, another checkout, or another Agent's Skill root.
 - The bundled CLI is the only authority for discovery, parsing, validation, canonical status, tasks, acceptance, snapshots, diagnostics, managed fields, terminal moves, and INDEX. If it fails, fail closed and never fall back to prose parsing.
 - Never directly edit lifecycle status, checkbox markers, machine metadata, archive paths, or INDEX. Direct prose edits are limited to new draft authoring, authorized revision prose, and an approved research conclusion.
-- Work on and verify one canonical task at a time. Do not invent requirements, combine unrelated changes, or mark a task complete merely because code was written.
+- Verify and complete one canonical task at a time. Do not invent requirements, combine unrelated changes, or mark a task complete merely because code was written.
 - Acceptance, Git integration, and deployment are separate facts. Never infer one from another or from task completion.
 - `data.change.workflow` from `status` selects the closing rules: `in-place-v2` (new proposals), `in-place-v1`, or `legacy`. Never convert a proposal between them.
 - Abandonment requires read-only preflight followed by exact `確認放棄 <short-name>`. It retains implementation and Git work.
 - Source-control rollback is outside SDD and never changes proposal state.
-- Do not create Git commits unless requested or authorized by an approved parallel plan.
+- Do not create Git commits unless requested or authorized by the goal confirmation.
 
 ## Phase selection
 
@@ -45,25 +46,30 @@ When invoked without a phase, ask for `提案`, `自審提案`, `開始實作`, 
 
 ```text
 python3 <skill-dir>/scripts/discover-runtime.py
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json list --state active
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json list --state history
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json handoff <short-name> [--expected-fingerprint <digest>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json create <short-name>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json validate <short-name>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json status <short-name>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json approve <short-name> --expected-snapshot <digest>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json begin-revision <short-name> --expected-snapshot <digest>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json complete-task <short-name> <ordinal> --expected-task-digest <digest> --expected-snapshot <digest>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json accept <short-name> --expected-snapshot <digest> --summary <single-line> [--target <branch>] [--supersedes <acceptance-id>]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json withdraw-acceptance <short-name> --expected-acceptance <acceptance-id> --reason <single-line>
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon-preflight <short-name> [--confirmed-proposal-sha256 <digest> --confirmed-tasks-sha256 <digest> [--confirmed-change-id <id>]]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
-python3 <skill-dir>/scripts/sdd.py --root <project-root> --json abandon <short-name> --expected-snapshot <digest> --summary <single-line> [--confirmed-change-id <id>]
+python3 <skill-dir>/scripts/sdd.py --root <project-root> --json <command>
+```
+
+Commands:
+
+```text
+list --state active|history
+handoff <short-name>
+create <short-name>
+validate <short-name>
+status <short-name>
+approve <short-name> --expected-snapshot <digest> [--tasks-only]
+begin-revision <short-name> --expected-snapshot <digest>
+complete-task <short-name> <ordinal> --expected-task-digest <digest> --expected-snapshot <digest>
+accept <short-name> --expected-snapshot <digest> --summary <single-line> [--target <branch>] [--supersedes <acceptance-id>]
+withdraw-acceptance <short-name> --expected-acceptance <acceptance-id> --reason <single-line>
+abandon-preflight <short-name> [--confirmed-proposal-sha256 <digest> --confirmed-tasks-sha256 <digest> [--confirmed-change-id <id>]]
+archive <short-name> --expected-snapshot <digest> --summary <single-line> [--local-closure]
+abandon <short-name> --expected-snapshot <digest> --summary <single-line> [--confirmed-change-id <id>]
 ```
 
 Diagnosis and repair commands are in the recovery reference. Execute discovery and every CLI call as one unwrapped, noninteractive command. Continue only when discovery returns `ok: true`, source `package-local`, and distribution `sdd-workflow`. Consume complete JSON even on nonzero exit; branch on `ok`, then stable `errors[].code` and binding `errors[].action`, never message prose.
 
-`status` is authoritative for ordered tasks, completion, acceptance, compatibility, and snapshot. `validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
+`validate` is the strict format gate; only `abandon-preflight` may report unreliable task counts. Before handling any CLI error, abandonment, archive recovery, or doctor finding, read [`references/runtime-recovery.md`](./references/runtime-recovery.md) fully and follow it without improvised edits or retries.
 
 Before the first mutation in an implementation sequence, obtain fresh successful `status`. A successful `approve` or `complete-task` result then supplies the canonical `after_state`, exact next snapshot, and `next_task` for the next mutation in that sequence. `refresh_status` never preserves mutation intent automatically. If a response is lost, run `handoff`: it shows whether that write committed or must resume.
 
@@ -71,44 +77,46 @@ Before the first mutation in an implementation sequence, obtain fresh successful
 
 Before creating, revising, or inspecting a repository for a proposal, read [`references/proposal-authoring.md`](./references/proposal-authoring.md) fully; only runtime discovery may precede that read.
 
-Inspect the minimum project context needed by that reference. For a new proposal run `create <short-name>` once, author Schema v2 `proposal.md` and `tasks.md` in the returned `path`, then run `validate` and `status`. Never create the directory or its metadata by hand. On success report canonical short name, type, behavior, task count, and acceptance scenarios. Stop for explicit approval. Material ambiguity requires one focused question before authoring.
+For a new proposal run `create <short-name>` once, author Schema v2 `proposal.md` and `tasks.md` in the returned `path`, then run `validate` and `status`. Never create the directory or its metadata by hand. On success your final message is the complete goal confirmation from the reference, with canonical short name and type. Stop for explicit approval.
 
-A research draft ends at an empty `## 結論`: never add placeholder text or perform the review during intake.
+A research draft ends at an empty `## 結論`; never perform the review during intake.
 
 For higher-risk changes, do not draft until user targets plus relevant guidance, architecture, configuration, callers, and tests are read or a scoped search proves a category absent.
-Use only targeted paths and searches: never `pwd`, `ls`, `find`, `tree`, or a root-wide glob; search tests by imports or references to the target modules, not guessed test filenames.
-A generic `*` search satisfies nothing. Search `architecture*`, `*config*`, callers, and test imports/references separately, read each match, then draft.
-Do not open a file merely to decide whether it is relevant; ignore search results outside those named evidence categories, including unrelated directories.
+Use only targeted paths and searches: never `pwd`, `ls`, `find`, `tree`, or a root-wide glob; search tests by imports or references to the target modules.
+A generic `*` search satisfies nothing.
+Do not open a file merely to decide whether it is relevant; ignore results outside those evidence categories.
 
 ## 自審提案
 
 Run only on explicit `自審提案`. Read [`references/self-review.md`](./references/self-review.md) fully, run `status`, and apply its evidence layers and report contract.
 
 For a `draft`, correct only concrete evidence-backed prose or unchecked-task defects, then rerun `validate` and `status`; itemize every task edit and counts before/after. Never resolve conflicting proposals for the user. For `approved`, prose is frozen: report findings and require `提案` for changes. Never call `approve` and never implement.
-An authority split is a conflicting design decision: never rewrite it or return `通過`; name the authoritative and duplicate locations, explain drift, and ask the user to choose a direction.
+An authority split is a conflicting design decision: never rewrite it or return `通過`; ask the user to choose a direction.
 
 ## Revision
 
-Stop implementation and run `status`. If `data.change.state` is `accepted`, call `withdraw-acceptance` with the user's reason first. If approved, call `begin-revision` with its snapshot before editing prose. Change only agreed semantics, preserve checked task text and order, keep at most ten unchecked tasks, and use a new proposal for a materially different goal. Run `validate` and `status`, report retained completion and revised scope, then stop for new `開始實作`.
+Stop implementation and run `status`. If `data.change.state` is `accepted`, call `withdraw-acceptance` with the user's reason first. If approved, call `begin-revision` with its snapshot before editing prose. Change only agreed semantics, preserve checked task text and order, keep at most ten unchecked tasks, and use a new proposal for a materially different goal. Run `validate` and `status`, report retained completion and what changes in the goal, then stop for new `開始實作`.
+
+When only unchecked tasks or `### 平行執行` need to change, do the same without the user: once `status` reports `revision_scope: tasks`, run `approve --tasks-only` and continue. Tasks never add behavior the confirmed goal lacks. `ERROR_GOAL_CONFIRMATION_REQUIRED`: the goal changed; ask.
 
 ## Implementation
 
-Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first.
+Work sequentially by default. When `data.parallel_plan` is true, read [`references/parallel-execution.md`](./references/parallel-execution.md) fully first; its batches then decide what starts next.
 
-1. Run fresh `status`; continue only from `approved`, or approve a draft when the command is `開始實作` and require successful `after_state`. Before approving, read any `### 決策紀錄`; a `待決定` that could change behavior, scope, or acceptance blocks approval until the user decides and the draft says so.
-2. Select the next unchecked canonical task and its acceptance conditions. Inspect the target files, related tests, and enough existing project patterns to make the smallest in-scope change. Consult official documentation only when correctness depends on a versioned dependency.
-3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, a specification gap, or a changed outcome stop for a decision or revision.
+1. Run fresh `status`; continue only from `approved`, or approve a draft that the user just confirmed and require successful `after_state`. Before approving, read any `### 決策紀錄`; a `待決定` that could change behavior, scope, or acceptance blocks approval until the user decides and the draft says so.
+2. Select the next unchecked canonical task and its acceptance conditions. Inspect target files, related tests, and enough project patterns for the smallest in-scope change. Consult official documentation only when correctness depends on a versioned dependency.
+3. Validate proportionally using relevant project-declared quality commands. A script's existence alone does not declare a gate. Conflicting declarations, missing necessary external evidence, or a specification gap stop for a decision.
 4. Compare the result with the exact task and acceptance. For research, write only observed output under `## 結論` and require a non-empty canonical conclusion.
 5. Call `complete-task` with current ordinal, task digest, and snapshot. Require `APPLIED` or evidence-backed `ALREADY_APPLIED`, and verify from `after_state` that only the intended task completed.
-6. Use `next_task` and the returned snapshot for the next item without routine completion messages. Report at once for a blocker, a scope change, or a needed decision. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion also report `全部完成` and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
+6. Continue without routine completion messages. Stop and ask only when the goal or acceptance would change or cannot be met, or when further authorization is needed. Whenever you stop, report `第 N 條完成` with its own validation evidence for every task finished since the last report. At full completion verify every acceptance condition on the final result, report `全部完成` with the evidence for each condition first, and request acceptance; do not accept or archive yet. For `in-place-v1`, request acceptance and closure together before PR merge.
 
 ## Takeover
 
-Run `handoff` with your own runtime in the original worktree; pass a fingerprint only when a summary supplied one. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
+Run `handoff` with your own runtime in the original worktree. Its result overrides any summary. Read the recovery reference, then follow `next_step`. `resume_operation` finishes a proven, already authorized write, needing neither successful `status` nor repeated confirmation. Never reset, stash, discard, or commit changes you did not make; review them against the approved task. Verification is never recorded, so rerun the relevant checks before relying on earlier results, but do not redo completed tasks. A valid approval with unchanged scope needs no new approval.
 
 ## Abandonment
 
-Read the recovery reference, run `abandon-preflight`, and report canonical progress, warnings, whether counts are reliable, retained code/Git work, and labeled `proposal_sha256`, `tasks_sha256`, and any `change_id`. Ask for exact `確認放棄 <short-name>` and stop.
+Read the recovery reference, run `abandon-preflight`, and report its progress, warnings, count reliability, retained code/Git work, and labeled `proposal_sha256`, `tasks_sha256`, and any `change_id`. Ask for exact `確認放棄 <short-name>` and stop.
 
 Confirmation is valid only when those exact values from that successful preflight appear in this conversation. Rerun preflight once with them as `--confirmed-*` options, never values from the rerun or `status`. Missing values or `ABANDON_CONFIRMATION_STALE` require new confirmation; `data.confirmation: matched` permits `abandon` with the returned snapshot and the same `--confirmed-change-id`.
 
@@ -116,15 +124,15 @@ Confirmation is valid only when those exact values from that successful prefligh
 
 Run `status`; require at least one task, reliable counts, all tasks complete, and explicit user acceptance. Then follow `data.change.workflow`:
 
-- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Commit tracked `.sdd` evidence to that PR only when the user authorizes commits. Report `已驗收，整合待確認`, never `歸檔完成`, then stop: the user merges the PR. Never merge into the target yourself, even locally. Later, rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, explain `data.change.delivery.reasons`. Never write, move, or open another PR to finish.
+- `in-place-v2` delivered by PR: product results must already be committed. Call `accept` with the snapshot and a concise summary, before final PR review. Commit tracked `.sdd` evidence to that PR only when the user authorizes commits. Report `已驗收，整合待確認`, never `歸檔完成`, then stop: the user merges the PR. Never merge into the target yourself, even locally. Later, rerun `status` and report `歸檔完成` only when `data.change.state` is `completed`. While it is `accepted`, explain `data.change.delivery.reasons`. Never write or open another PR to finish.
 - `in-place-v2` with no PR at all: only after the user explicitly confirms closing locally, call `archive --local-closure`. Being offline or lacking evidence is not that confirmation.
 - `in-place-v1`: `archive` closes in place before PR merge; include tracked evidence in the same PR.
 - `legacy`: `archive` moves the directory and updates INDEX.
 
-When an accepted result needs changes or `status` warns `ACCEPTANCE_CANDIDATE_CHANGED`, call `withdraw-acceptance`, fix it in the same PR, verify the affected behavior, and request acceptance again; pass the withdrawn ID as `--supersedes`. Changed scope or acceptance conditions use Revision instead. An unchanged CI rerun needs no withdrawal. Completed or abandoned records never reopen; later work is a new proposal.
+When an accepted result needs changes or `status` warns `ACCEPTANCE_CANDIDATE_CHANGED`, call `withdraw-acceptance`, fix it in the same PR, verify it, and request acceptance again; pass the withdrawn ID as `--supersedes`. A changed goal uses Revision instead. Completed or abandoned records never reopen; later work is a new proposal.
 
 Give `archive` the fresh snapshot and a concise summary. `APPLIED` and `ALREADY_APPLIED` succeed. `COMMITTED_DERIVED_ARTIFACT_STALE` means the terminal move committed; never move it back, and recover INDEX through the recovery reference.
 
 ## Reporting
 
-Write all user-facing workflow reports, questions, and error explanations in Traditional Chinese. Keep them short and evidence-based: canonical state, completed task and validation, blocker, next permitted action, and exact user action. Preserve the lifecycle report tokens `第 N 條完成`, `全部完成`, `歸檔完成`, and `已放棄`. End the turn with the complete report itself, never with a note that a report is coming. Never infer an actor, cause, approval, or path the runtime did not prove.
+Write all user-facing workflow reports, questions, and error explanations in Traditional Chinese. Keep them short and evidence-based: canonical state, validation, blocker, and exact user action. Preserve the lifecycle report tokens `第 N 條完成`, `全部完成`, `歸檔完成`, and `已放棄`. End the turn with the complete report itself, never with a note that a report is coming. Never infer an actor, cause, approval, or path the runtime did not prove.

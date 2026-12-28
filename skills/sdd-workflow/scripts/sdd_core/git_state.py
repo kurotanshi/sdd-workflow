@@ -76,6 +76,17 @@ class GitRepository:
     def commit(self, name: str) -> str:
         return self.text("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
 
+    def linked(self) -> bool:
+        """Whether this is an extra worktree, which a tool may remove."""
+
+        own, common = self.text(
+            "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"
+        ).splitlines()
+        return own != common
+
+    def ignores(self, path: Path) -> bool:
+        return self.run("check-ignore", "--no-index", "-q", "--", str(path)).returncode == 0
+
     def current_ref(self) -> str | None:
         result = self.run("symbolic-ref", "--quiet", "HEAD")
         return _decode(result.stdout).strip() if result.returncode == 0 else None

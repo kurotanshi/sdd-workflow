@@ -7,6 +7,8 @@ import subprocess
 import unittest
 
 from tests.in_place_support import NAME, PROPOSAL, InPlaceCase, content
+
+from sdd_core.git_state import GitRepository
 from tests.test_terminal_validation import invoke
 
 
@@ -45,7 +47,7 @@ class ParallelCase(InPlaceCase):
         return data
 
     def worker(self, item: dict, files: dict[str, str], *, base: str) -> str:
-        """Commit files on the worker branch in its own worktree."""
+        """Commit files in a worktree of its own; its branch does not matter."""
 
         tree = self.root.parent / f"worker-{item['task_id']}-{len(list(self.root.parent.iterdir()))}"
         self.git("worktree", "add", "--detach", str(tree), base)
@@ -54,9 +56,7 @@ class ParallelCase(InPlaceCase):
             (tree / name).write_text(text)
         self.git("add", "-A", cwd=tree)
         self.git("commit", "--allow-empty", "-m", item["task_id"], cwd=tree)
-        result = self.git("rev-parse", "HEAD", cwd=tree)
-        self.git("branch", "-f", item["branch"], result)
-        return result
+        return self.git("rev-parse", "HEAD", cwd=tree)
 
     def check(self, item: dict, result: str, base: str, *, error: str | None = None) -> dict:
         arguments = ["check-worker-result", NAME, item["task_id"], "--dispatch-id",
@@ -163,13 +163,8 @@ class PlanTests(ParallelCase):
         data = self.batch()
         self.assertEqual((data["execution"], data["sequential_reasons"], data["ready"]),
                          ("sequential", ["uncommitted_changes"], []))
-        self.assertIsNone(self.fails("PARALLEL_WORKER_INCOMPATIBLE", "parallel-plan", NAME,
-                                     "--worker-skill-sha256", "0" * 64)["data"].get("ready"))
         self.git("checkout", "app.txt")
-        expected = self.batch()["required_worker_skill_sha256"]
-        self.assertEqual(
-            self.cli("parallel-plan", NAME, "--worker-skill-sha256", expected)["execution"],
-            "parallel")
+        self.assertEqual(self.batch()["execution"], "parallel")
 
     def test_no_git_falls_back_to_sequential(self) -> None:
         self.author()
@@ -263,65 +258,13 @@ class WorkerResultTests(ParallelCase):
         self.check(first, self.worker(first, {"a.txt": "y"}, base=base), base,
                    error="PARALLEL_TASK_ALREADY_COMPLETED")
 
-    def test_interrupted_coordinator_recovers_from_worker_branches(self) -> None:
-        plan = self.start()
-        base, (first, second) = plan["base_commit"], plan["ready"]
-        merged = self.worker(first, {"a.txt": "x"}, base=base)
-        waiting = self.worker(second, {"lib/b.txt": "x"}, base=base)
-        self.git("merge", "--no-ff", "-m", "T1", merged)
-        # The first task was merged but never recorded; the second only delivered.
-        # A new session has no assignment notes; the branches are enough.
-        rows = self.batch()["worker_branches"]
-        self.assertEqual([(row["task_id"], row["state"], row["commit"]) for row in rows],
-                         [("T1", "merged_not_recorded", merged), ("T2", "delivered", waiting)])
-        steps = [self.check(row, row["commit"], row["base_commit"])["next_step"] for row in rows]
-        self.assertEqual(steps, ["verify_and_complete", "integrate"])
-        self.finish(1)
-        self.assertEqual(self.states(), ["recorded", "delivered"])
-        self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
-        proposal = self.path / "proposal.md"
-        proposal.write_text(proposal.read_text().replace("新增一個輸出。", "新增兩個輸出。"))
-        self.approve()
-        self.assertEqual(self.states(), ["stale", "stale"])
-
-    def states(self) -> list[str]:
-        return [row["state"] for row in self.batch()["worker_branches"]]
-
-    def test_worker_that_never_delivered_is_visible(self) -> None:
-        plan = self.start()
-        self.git("branch", plan["ready"][0]["branch"], plan["base_commit"])
-        self.assertEqual(self.states(), ["not_delivered"])
-        (self.root / "a.txt").write_text("x\n")
-        self.commit("other work")
-        self.assertEqual(self.states(), ["not_delivered"])
-
-    def test_worker_worktree_cannot_write_progress(self) -> None:
-        plan = self.start()
-        tree = self.root.parent / "tree"
-        self.git("worktree", "add", "-b", plan["ready"][0]["branch"], str(tree), "HEAD")
-        status = self.status(root=tree)
-        before = content(tree)
-        token = ["--expected-snapshot", status["snapshot"]["snapshot_digest"]]
-        for arguments in (
-            ["complete-task", NAME, "1", "--expected-task-digest",
-             status["tasks"][0]["task_digest"], *token],
-            ["begin-revision", NAME, *token],
-            ["abandon", NAME, "--summary", "x", *token],
-            ["parallel-plan", NAME],
-        ):
-            code, result = invoke(tree, arguments)
-            self.assertEqual((code, result["errors"][0]["code"]),
-                             (1, "PARALLEL_WORKER_WORKTREE"), result)
-        self.assertEqual(content(tree), before)
-        self.finish(1)
-
     def test_failed_integration_leaves_progress_unchanged(self) -> None:
         plan = self.start()
         base, item = plan["base_commit"], plan["ready"][0]
         result = self.worker(item, {"a.txt": "worker\n"}, base=base)
         (self.root / "a.txt").write_text("other\n")
         self.commit("conflicting change")
-        self.check(item, result, base)
+        self.check(item, result, base, error="PARALLEL_RESULT_SUPERSEDED")
         with self.assertRaises(subprocess.CalledProcessError):
             self.git("merge", "--no-ff", "-m", "T1", result)
         code, handoff = invoke(self.root, ["handoff", NAME])
@@ -329,6 +272,150 @@ class WorkerResultTests(ParallelCase):
         self.git("merge", "--abort")
         fresh = next(row for row in self.batch()["ready"] if row["task_id"] == "T1")
         self.assertNotEqual(fresh["dispatch_id"], item["dispatch_id"])
+
+
+class AgentOwnedSplitTests(ParallelCase):
+    """The user confirms the goal once; only its split may change without asking."""
+
+    def revise(self, *replacements: tuple[str, str], file: str = "tasks.md") -> None:
+        self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
+        self.edit(*replacements, file=file)
+
+    def edit(self, *replacements: tuple[str, str], file: str = "tasks.md") -> None:
+        path = self.path / file
+        text = path.read_text()
+        for old, new in replacements:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        path.write_text(text)
+
+    def tasks_only(self) -> list[str]:
+        return ["approve", NAME, "--tasks-only", "--expected-snapshot", self.digest()]
+
+    def test_new_split_needs_no_user_and_keeps_running_work(self) -> None:
+        plan = self.start()
+        base, (first, second) = plan["base_commit"], plan["ready"]
+        running = self.worker(second, {"lib/b.txt": "x"}, base=base)
+        self.revise(("- [ ] T3：建立輸出", "- [ ] T3：建立前半\n- [ ] T4：建立後半"))
+        self.edit(("- `T3`：前置 `T1`、`T2`；範圍 `c.txt`、`lib/`",
+                   "- `T3`：前置 `T1`；範圍 `c.txt`\n- `T4`：前置 `T2`；範圍 `d.txt`"),
+                  file="proposal.md")
+        self.assertEqual(self.status()["revision_scope"], "tasks")
+        self.assertEqual(self.cli("handoff", NAME)["next_step"], "approve_tasks_revision")
+        self.assertTrue(self.cli(*self.tasks_only())["tasks_only"])
+        self.assertNotIn("revision_scope", self.status())
+        self.assertEqual(self.check(second, running, base)["next_step"], "integrate")
+
+    def test_a_large_goal_is_split_in_stages_after_one_confirmation(self) -> None:
+        def rows(ordinals) -> str:
+            return "".join(f"- `T{n}`：前置 無；範圍 `f{n}.txt`\n" for n in ordinals)
+
+        self.start(rows(range(1, 11)), count=10)
+        done = 0
+        for stage in range(1, 4):
+            for _ in range(9):
+                done += 1
+                self.finish(done)
+            # The last task named the remaining work; now it becomes ten more tasks.
+            last = done + 1
+            self.cli("begin-revision", NAME, "--expected-snapshot", self.digest())
+            self.edit((f"- `T{last}`：前置 無；範圍 `f{last}.txt`\n", rows(range(last, last + 10))),
+                      file="proposal.md")
+            self.edit((f"- [ ] T{last}：建立輸出\n", "".join(
+                f"- [ ] T{n}：第 {stage} 批\n" if n == last else f"- [ ] T{n}：建立輸出\n"
+                for n in range(last, last + 10))))
+            self.cli(*self.tasks_only())
+        status = self.status()
+        self.assertEqual((status["completed_count"], status["task_count"]), (27, 37))
+
+    def test_changed_prerequisite_of_a_running_task_invalidates_it(self) -> None:
+        """The result was written without what it now depends on."""
+
+        plan = self.start()
+        base, second = plan["base_commit"], plan["ready"][1]
+        running = self.worker(second, {"lib/b.txt": "x"}, base=base)
+        self.revise(("- `T2`：前置 無", "- `T2`：前置 `T1`"), file="proposal.md")
+        self.cli(*self.tasks_only())
+        self.finish(1)
+        self.check(second, running, base, error="PARALLEL_DISPATCH_STALE")
+
+    def test_changed_scope_of_a_running_task_invalidates_it(self) -> None:
+        plan = self.start()
+        base, item = plan["base_commit"], plan["ready"][0]
+        running = self.worker(item, {"a.txt": "x"}, base=base)
+        self.revise(("範圍 `a.txt`", "範圍 `z.txt`"), file="proposal.md")
+        self.cli(*self.tasks_only())
+        self.check(item, running, base, error="PARALLEL_DISPATCH_STALE")
+
+    def test_any_goal_change_needs_the_user(self) -> None:
+        cases = {
+            "behavior": ("proposal.md", ("新增一個輸出。", "新增兩個輸出。")),
+            "type": ("proposal.md", ("新功能", "重構")),
+            "prose beside the plan": (
+                "proposal.md", ("### 平行執行", "### 補充\n也要寄信\n\n### 平行執行")),
+            "acceptance": ("tasks.md", ("- 情境：輸出存在", "- 情境：輸出可省略")),
+            "less acceptance": (
+                "tasks.md", ("- 情境：輸出存在", "- 情境：輸出存在\n- 情境：另一個")),
+        }
+        for name, (file, change) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.start()
+                self.revise(change, file=file)
+                self.assertEqual(self.status()["revision_scope"], "goal")
+                self.assertEqual(self.cli("handoff", NAME)["next_step"], "request_approval")
+                before = content(self.root)
+                refused = self.fails("ERROR_GOAL_CONFIRMATION_REQUIRED", *self.tasks_only())
+                self.assertTrue(refused["data"]["differences"])
+                self.assertEqual(content(self.root), before)
+                self.approve()
+
+    def test_first_approval_always_needs_the_user(self) -> None:
+        self.plan()
+        before = content(self.root)
+        self.fails("ERROR_GOAL_CONFIRMATION_REQUIRED", *self.tasks_only())
+        self.assertEqual(content(self.root), before)
+        self.assertNotIn("revision_scope", self.status())
+
+    def test_completed_work_cannot_be_reworded(self) -> None:
+        self.start()
+        self.finish(1)
+        self.revise(("T1：建立輸出", "T1：建立別的輸出"))
+        self.fails("ERROR_GOAL_CONFIRMATION_REQUIRED", *self.tasks_only())
+
+    def test_repeated_splits_cannot_drift_from_the_confirmed_goal(self) -> None:
+        self.start()
+        for text in ("甲", "乙"):
+            self.revise(("- [ ] T3：", f"- [ ] T3：{text}"))
+            self.cli(*self.tasks_only())
+        self.revise(("新增一個輸出。", "新增一個輸出，並寄信。"), file="proposal.md")
+        self.fails("ERROR_GOAL_CONFIRMATION_REQUIRED", *self.tasks_only())
+
+    def test_prose_under_the_plan_heading_is_part_of_the_goal(self) -> None:
+        self.repository()
+        self.author()
+        self.write("- 兩人分工\n", ("",))
+        self.approve()
+        self.revise(("- 兩人分工", "- 三人分工"), file="proposal.md")
+        self.fails("ERROR_GOAL_CONFIRMATION_REQUIRED", *self.tasks_only())
+
+    def test_unedited_revision_can_return_to_work(self) -> None:
+        self.start()
+        self.revise()
+        self.assertEqual(self.status()["revision_scope"], "none")
+        self.assertEqual(self.cli("handoff", NAME)["next_step"], "request_approval")
+        self.cli(*self.tasks_only())
+
+
+class RetentionWarningTests(ParallelCase):
+    def test_ignored_proposal_in_a_linked_worktree_is_reported(self) -> None:
+        self.repository(ignored=True)
+        self.git("worktree", "add", "-b", "someone/w", str(self.root.parent / "w"))
+        for root, expected in ((self.root, []),
+                               (self.root.parent / "w", ["PROPOSAL_LOST_WITH_WORKTREE"])):
+            code, result = invoke(root, ["create", "local-change"])
+            self.assertEqual((code, [item["code"] for item in result["warnings"]]), (0, expected))
+        self.assertTrue(GitRepository(self.root.parent / "w").linked())
 
 
 if __name__ == "__main__":

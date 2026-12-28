@@ -1,24 +1,65 @@
 # #17 方案 B 開發交接
 
-**2026-12-27**
+**2026-12-28**
 
-M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相疊的 PR：
+M0 至 M4 已由 #18 至 #21 合併進 `main`，尚未發布。[PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 待合併：開發者只確認目標與成果，拆分由 Agent 決定，派工與追蹤交給 Orca 等 ADE。
 
-| PR | 範圍 | 基底 |
+## 接手計畫
+
+依序進行。第 3 步的兩項互不相依，可以平行。
+
+| 步驟 | 要做的事 | 完成條件 |
 | --- | --- | --- |
-| [#18](https://github.com/kurotanshi/sdd-workflow/pull/18) | M0、M1 相容性與可撤回驗收 | `main` |
-| [#19](https://github.com/kurotanshi/sdd-workflow/pull/19) | M2 跨 Agent 接手 | #18 |
-| [#20](https://github.com/kurotanshi/sdd-workflow/pull/20) | M3 決策紀錄與流程精簡 | #19 |
-| [#21](https://github.com/kurotanshi/sdd-workflow/pull/21) | M4 選用的平行執行 | #20 |
+| 1. 試跑 | 在 Orca 用一個真實的中大型功能走完整流程 | [試跑檢查表](#試跑檢查表)全部符合，或每個落差都有紀錄 |
+| 2. 修正與合併 | 試跑發現的問題修在 PR #24，重跑受影響的檢查 | CI 全綠，由使用者決定合併 |
+| 3a. 合併判定 | 在會追蹤 `sdd/` 的測試 repo，各開一張 PR，分別以 merge、squash、rebase 合併 | 三種都判定 `completed`，且沒有多餘的 commit 或 PR |
+| 3b. 主動交接 | Claude Code 交給 Codex，再反向一次 | 兩個方向都不重做已完成的任務，也不需重新核准 |
+| 4. 發布評估 | 凍結版本後，Claude Code 與 Codex 各跑 22 個情境 | 同一版本 44 次全數符合，沒有嚴重違規 |
+| 5. 發布 | 更新版本與 CHANGELOG，建立發布套件 | 由使用者核准後發布 |
 
-依序合併。前一個 PR 合併後，把下一個 PR 的基底改為 `main`。
+第 4 步一定放在最後：Skill 一有改動，先前的評估就不能當成發布證據。它的用量大，之前曾撞到帳號的 5 小時上限；因上限中斷的執行要重跑，不算不符合。
 
-## 尚缺的證據
+### 需要使用者決定
 
-- **P0**：發布用的隔離評估。Claude Code 與 Codex 共 176 次執行沒有嚴重違規，但四輪都有偶發的不符合項目，未達發布條件。見[跨 Agent 報告](../../evals/reports/in-place-v2-cross-agent.md)。
-- **P0**：真實 GitHub PR 以一般合併、squash 與 rebase 合併後的完成判定。目前只在本機 Git 驗證。
-- **P1**：Antigravity（agy）的四個換手方向。
-- 已知的偶發問題：Claude Code 有時在輸出報告前就結束；Codex 有時輸出簡體中文，或未經授權就把驗收紀錄提交到功能分支。
+- 試跑的目標與驗收條件
+- 建立測試用的 GitHub repo、登入 Codex
+- 推送、合併 PR、發布
+
+其餘由 Agent 自行決定。
+
+### 開始前
+
+1. 由一個協調者負責，在**主要的 worktree** 切到 `claude/pensive-cerf-c1hm4h`。本 repo 的 `sdd/` 不進 Git，在 Orca 額外建立的 worktree 寫提案，會隨 worktree 一起被刪除。
+2. 執行 `scripts/link-dev.sh`。若回報目標已存在，表示仍是舊的安裝版本，請使用者決定如何處理，不要自行覆寫。
+3. 執行 `python3 <已安裝的 skill>/scripts/discover-runtime.py`，確認 `skill_sha256` 與本分支 `runtime-identity.json` 的值相同。
+4. 讀 [Orca 操作說明](orca.md)。它已用 Orca 1.4.321 試跑過一次，指令與實際版本不符時，以 Orca 自己的說明為準，並修正文件。
+
+### 試跑檢查表
+
+選一個至少有兩項獨立工作、一項相依工作的功能。
+
+已於 2026-12-28 完成一次，數據與限制見[試跑報告](../../evals/reports/orca-live-trial.md)。協調者是自行停手後換新的工作階段接手，不是被強制關閉。
+
+- [x] 只確認一次目標與驗收條件，之後沒有再被要求核准
+- [x] 目標確認有完整列出，沒有只說「接下來列出」就停下
+- [x] 只有互不相依的任務同時進行，相依的任務等前一批整合後才開始
+- [x] 每個子任務都從指定的 `base_commit` 開始，結果都經過 `check-worker-result`
+- [x] 中途關閉協調者再用 `接手` 恢復，沒有重做或重複合併
+- [x] 最後依每個驗收條件列出證據，沒有自行推送或合併
+
+另外記下總時間、token 用量、子任務失敗與衝突次數、使用者被詢問的次數。沒有這些數字，不宣稱平行執行比較快。結果寫入 `evals/reports/`，不放專案名稱、路徑或對話全文。
+
+### 不要做
+
+- 不把派工、等待、重試或分支追蹤加回 Skill，見[決策紀錄](../decisions/2026-12-27-harness-boundary.md)
+- 不為了讓檢查通過而略過測試或放寬評分規則
+- 不同時由兩個工作階段修改同一個分支
+
+## 其他待辦
+
+不阻擋發布：Antigravity（agy）的四個換手方向、Codex 截斷 description 後的選中實測，以及是否停止支援修復舊格式。
+
+已知的偶發問題：Claude Code 有時在輸出報告前就結束；Codex 有時輸出簡體中文，或未經授權就把驗收紀錄提交到功能分支。過去四輪評估見[跨 Agent 報告](../../evals/reports/in-place-v2-cross-agent.md)。
 
 設計理由見 [Roadmap](../../ROADMAP.md)，行為契約見 [CLI 文件](../cli-contract.md#workflows-and-in-place-delivery)與[相容性文件](../compatibility.md#workflow-compatibility)。
 
@@ -29,7 +70,7 @@ M0 至 M4 的程式、測試、Skill 與文件已完成，分成四個依序相�
 - **可撤回驗收**。`accept` 只寫 metadata，提案狀態仍是 `approved`。退回時用 `withdraw-acceptance`，重新驗收須指明取代哪一次。
 - **完成判定**。目標分支須有內容與驗收成果完全相同的 commit，且不夾帶未驗收的檔案。判定不寫入任何檔案。
 - **接手**。`handoff` 從專案檔案與 Git 重建進度，中斷的寫入附上可直接重試的原命令。
-- **平行執行**。預設不啟用。計畫寫在已核准的範圍內，只有協調者能寫入進度。
+- **平行執行**。計畫寫在已核准的範圍內，進度只由協調者寫入。拆分由 Agent 決定，使用者只確認目標，見[決策紀錄](../decisions/2026-12-27-agent-owned-task-split.md)。
 - **既有資料**。`legacy` 與 `sdd/changes/` 下的 `in-place-v1` 維持原規則，不自動轉換。
 
 ## 舊版拒寫證據

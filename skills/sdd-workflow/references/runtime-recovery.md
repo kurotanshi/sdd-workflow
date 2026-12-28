@@ -11,6 +11,8 @@ terminal recovery, or doctor finding.
 | `create_or_select_proposal` | Stop; do not implicitly create/repair artifacts |
 | `refresh_status` | Rerun readonly status, explain stale evidence, and stop for renewed intent |
 | `begin_revision`, `begin_revision_and_reapprove` | Use the explicit revision flow |
+| `request_goal_confirmation` | Show `differences` as a goal change and ask for new `開始實作`; never retry with plain `approve` on your own |
+| `keep_proposal_outside_worktree` | Tell the user before this worktree is removed; move nothing by hand |
 | `establish_approval_manifest` | Require explicit canonical-plan reconfirmation |
 | `inspect_project_path`, `inspect_machine_metadata`, `inspect_managed_state_drift`, `inspect_archive_state` | Stop mutation and report observable evidence |
 | `use_supported_engine`, `upgrade_or_recreate_proposal`, `fix_artifact_format` | Stop and describe the compatible remediation |
@@ -31,13 +33,12 @@ terminal recovery, or doctor finding.
 | `install_compatible_runtime`, `reinstall_complete_distribution` | Stop writes; ask the user to install one complete compatible package |
 | `request_new_confirmation` | The confirmed proposal changed; report the new preflight and ask for a new `確認放棄 <short-name>` |
 | `resume_operation` | Follow Takeover evidence below; run only the reported command and arguments |
-| `select_proposal_worktree` | Another worktree has completed tasks that are open here. Continue there, or ask which copy is authoritative; never redo or copy the work |
+| `select_proposal_worktree` | Another worktree has completed tasks that are open here. Continue there, or ask which copy is authoritative; never redo or copy the work. A parallel worker's worktree is never authoritative: keep its contents, report the conflict, and stop until the user decides |
 | `review_upstream_progress` | The fetched upstream holds newer proposal progress. Report it and ask before updating this branch |
-| `use_current_evidence` | Discard the older summary and continue from the current result |
 | `transfer_proposal_evidence` | Stop writes; name the missing files and ask for them from the original worktree |
 | `resolve_git_conflict` | Stop proposal writes until the user resolves or delegates the conflict |
 | `repair_parallel_plan` | Correct the draft's `### 平行執行` lines or task IDs; an approved plan needs revision |
-| `complete_dependencies_first`, `redispatch_task`, `recheck_worker_result`, `discard_worker_result`, `exclude_worker`, `use_coordinator_worktree` | Follow the problem table in the parallel execution reference |
+| `complete_dependencies_first`, `redispatch_task`, `recheck_worker_result`, `discard_worker_result`, `verify_integrated_result` | Follow the problem table in the parallel execution reference |
 | `report_internal_error` | Stop and retain failure evidence |
 
 Unavailable launcher/Python/tool permission also stops. Do not open raw artifacts
@@ -89,15 +90,16 @@ In-place proposals (`in-place-v1`, and `in-place-v2` abandoned or closed locally
 cannot prove that the previous Agent stopped (`writer_activity: not_verified`).
 If the user has not said so and nothing shows an interruption, ask once.
 An approved proposal with no progress and no uncommitted task work is not a
-takeover: implement it without asking. With `parallel_plan: true` that also
-requires no `worker_branches` in `parallel-plan`: a worker may still be
-running even when this worktree is clean. Inspect each such worktree first.
+takeover: implement it without asking. With `parallel_plan: true`, first check
+what the host or agent manager still runs, as the parallel execution reference
+says.
 
 | `next_step` | Required behavior |
 | --- | --- |
 | `resume_operation` | Run `last_operation.resume` exactly: its command, the short name, then its arguments. The evidence proves an authorized write, so a failing `status` or an earlier confirmation from another conversation does not block it; `abandon` included. If it is refused, stop. Then rerun `handoff` |
 | `continue_task` | Review uncommitted changes for `next_task`, verify, then continue |
 | `request_approval` | Stop for `開始實作` |
+| `approve_tasks_revision` | The confirmed goal is unchanged; only its split was being revised. Finish it, `validate`, run `approve --tasks-only`, and continue. If anything shows that the user had asked for a goal change, complete that revision and ask instead |
 | `revise_and_reapprove` | Stop; use the explicit revision flow |
 | `request_acceptance`, `await_integration`, `rework_acceptance` | Follow the acceptance rules |
 | `stop` | Do not write; report every error and its action |
@@ -106,8 +108,6 @@ running even when this worktree is clean. Inspect each such worktree first.
 
 `last_operation.state: committed` answers a lost response: do not repeat it.
 `unverified` means the evidence conflicts; do not guess.
-`summary_state: proposal_only` means no Git evidence covers product files:
-compare them with the summary yourself before relying on it.
 
 `HANDOFF_APPROVAL_DIVERGED` means another worktree holds a different approved
 scope of the same change, or is revising it. Show the user each path, branch,
@@ -116,11 +116,11 @@ in that worktree; only after that choice may `handoff` there add
 `--use-this-worktree`. Never choose by time or by progress. When the proposal is
 not found, check `other_worktrees` before creating anything.
 
-For another machine, `portability.other_machine: incomplete` lists what is not
-shared. Only committed and pushed data can move; never copy `.sdd` files by
-hand between diverged worktrees. When handing off, report in Traditional
-Chinese: proposal and progress, verified and unverified work, uncommitted
-paths, blockers, next step, worktree path and branch, and the fingerprint.
+For another machine, only committed and pushed data can move; use Git to see
+what is missing, and never copy `.sdd` files by hand between diverged worktrees.
+When handing off, report in Traditional Chinese: proposal and progress, verified
+and unverified work, uncommitted paths, running workers, blockers, next step, and
+worktree path and branch.
 
 ## Acceptance and integration evidence
 

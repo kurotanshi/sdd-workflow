@@ -17,11 +17,11 @@ Its goal is to help AI Agents complete most change tasks by turning the expected
 
 ## Skill Goals
 
-- **Observable Acceptance Results**: Define the goal, scope, and observable acceptance results so the Agent knows what completion means.
-- **Approved Execution**: Split work into independently verifiable tasks and implement only an explicitly approved proposal.
+- **You Decide Only the Goal and the Result**: You confirm the goal, exclusions, and acceptance conditions, then judge the final result. The Agent decides how to split, order, and parallelize the work.
+- **Confirmed Before Implementation**: The Agent states the goal and acceptance conditions first, and implements only a proposal that you explicitly approved, for example with `開始實作`.
 - **Task-by-Task Progress**: Implement and verify one task at a time instead of producing a large batch that is difficult to review.
 - **Engineering Evidence**: Load the minimum context before each task, check official documentation for version-dependent decisions, and apply only project-declared quality standards that are relevant to the change.
-- **Requirement Freezing**: Stop code changes when requirements change, revise the proposal, and wait for reapproval.
+- **Requirement Freezing**: Stop code changes when the goal or acceptance conditions change, revise the proposal, and wait for reapproval. A different split alone does not interrupt you.
 - **Authoritative Recovery**: Recover authoritative state across sessions, handoffs, failed writes, and archival.
 - **Fail Closed Safety**: Fail closed when state or evidence is inconsistent instead of guessing or silently repairing it.
 
@@ -65,24 +65,24 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
    Before approval, run `$sdd-workflow 自審提案` in Codex or `/sdd-workflow 自審提案` in Claude Code. The Agent checks the premise, correctness, SDD process, design direction, and applicable risks. It may correct concrete gaps in a draft, but only reports on an approved proposal; self-review never approves or implements.
 
 3. **Review & Start (`開始實作`)**
-   Review the proposal, then reply `開始實作`. The Agent approves that version, then implements and verifies one task at a time. Plain `實作` never approves a draft.
+   The Agent lists the goal, exclusions, acceptance conditions, assumptions, and what it is authorized to do. Reply `開始實作` or clearly agree, and the Agent approves that version, splits the work, implements it, and verifies it without asking to start again. Plain `實作` never approves a draft. In plan mode the same content is presented as the plan, and approving it starts the work. When two or more tasks can proceed independently, the Agent assigns them to several Agents in parallel, then integrates and verifies them one at a time. For Orca, see the [operating guide](docs/operations/orca.md).
 
 4. **Requirement Changes**
    State changed requirements. The Agent revises the proposal and waits for a new `開始實作`.
 
 5. **Accept & Archive (`歸檔 <short-name>`)
-   Once every task is complete, explicitly accept the result before the feature PR's final review, or reply `歸檔 <short-name>`. When proposals are tracked by Git, the acceptance record belongs in the same PR: the Agent commits it if you authorize commits; otherwise you do. You merge the PR. If review asks for changes, withdraw the acceptance, fix the result, and accept it again. After the merge the Agent derives completion from the target branch, so no separate archive PR is needed. Without a PR, the proposal closes locally only after you explicitly confirm it. Proposals created before the update keep their original archive behavior. Acceptance, merge, and deployment are separate facts; one does not prove another. Update the package for every Agent together; see the [compatibility guide](docs/compatibility.md#upgrade-order). Replay the example with `python3 examples/sample-web-api/run-walkthrough.py`.
+   Once everything is complete, the Agent reports the result and evidence for each acceptance condition, and you judge only whether the result is what you expected. Explicitly accept the result before the feature PR's final review, or reply `歸檔 <short-name>`. When proposals are tracked by Git, the acceptance record belongs in the same PR: the Agent commits it if you authorize commits; otherwise you do. You merge the PR. If review asks for changes, withdraw the acceptance, fix the result, and accept it again. After the merge the Agent derives completion from the target branch, so no separate archive PR is needed. Without a PR, the proposal closes locally only after you explicitly confirm it. Proposals created before the update keep their original archive behavior. Acceptance, merge, and deployment are separate facts; one does not prove another. Update the package for every Agent together; see the [compatibility guide](docs/compatibility.md#upgrade-order). Replay the example with `python3 examples/sample-web-api/run-walkthrough.py`.
 
 ## Workflow and Safety Boundaries
 
 | Phase | Your Action | Agent Boundary |
 | :--- | :--- | :--- |
-| **Propose** | `提案` | Write and validate the proposal and tasks, then stop without product-code changes |
+| **Propose** | `提案` | Settle the goal and acceptance conditions, write the proposal and tasks, and ask you to confirm; no product-code changes |
 | **Self-review** | `自審提案` | Review an existing proposal with concrete evidence; never approve or implement, and never rewrite approved content |
-| **Approve / Implement** | `開始實作` / `實作` | Implement and validate tasks only for an approved proposal |
-| **Revise** | State the requirement change | Stop code changes, update the proposal, and wait for reapproval |
+| **Approve / Implement** | `開始實作` / `實作` | Implement only an approved proposal; the Agent decides the split and assignment, and integrates and verifies one task at a time |
+| **Revise** | State the requirement change | Stop code changes, update the proposal, and wait for reapproval; changing only the split needs none |
 | **Hand off** | `/sdd-workflow 交接 <short-name>`<br>`/sdd-workflow 接手 <short-name>` | Rebuild progress from project data and keep uncommitted changes; stop writing when evidence is missing |
-| **Parallel (optional)** | Ask for parallel execution in the proposal | Off by default; after approval a coordinator assigns independent tasks, then integrates and verifies them one at a time |
+| **Parallel** | None; say so if you want sequential work | Assigns several independent tasks on its own, with temporary branches and local commits; never pushes or merges into the target branch |
 | **Archive** | `歸檔 <short-name>` | Archive only after reliable task completion and user acceptance |
 | **Abandon** | `放棄` / `取消提案`, then <br>`確認放棄 <short-name>` | Show a read-only preflight first; never revert code or Git |
 
@@ -113,7 +113,7 @@ flowchart LR
 The amount of specification should match the task, but this Skill does not skip safety boundaries merely because a change is small:
 
 - **Small Edit**: use a concise proposal, often with one task and a directly observable acceptance result.
-- **Typical Feature or Fix**: split distinct outcomes into independently verifiable tasks.
+- **Typical Feature or Fix**: split distinct outcomes into independently verifiable tasks. At most 10 tasks are unfinished at a time; the Agent splits further work in stages without involving you. A large goal stays one proposal; only outcomes that must ship separately become several, and you confirm them together.
 - **Cross-Module or High-Risk Work**: state the impact, regression validation, revision, and recovery considerations.
 
 Cross-file or cross-module work is ordered by dependency and preferably sliced into vertical outcomes that leave the system usable and independently verifiable after each task. There is no fixed file-count limit and no second planning artifact is introduced for this guidance.

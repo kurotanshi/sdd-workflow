@@ -122,9 +122,9 @@ matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替�
 | --- | --- | --- |
 | 提案建立 | 範本含 `## 狀態` 且值為 `draft` | 建立後停下等核准，不修改產品程式碼 |
 | 提案 intake | authoring reference 含條件式 intake 與 readiness 規則（`tests/test_skill_reduction.py` 錨點防漂移） | 重大歧義時先簡述決策相關假設或缺口、只問一個最關鍵問題，收到回答前不建草案；小型低風險且資訊足夠時直接建立草案，不輸出固定分析或 readiness verdict；跨模組、高風險、狀態型、migration、部署或外部副作用變更才唯讀檢查與決策相關的專案規範、目前變更、核心 flow、caller、設定與測試，並檢查需求完整性、artifact 一致性、repository feasibility、失敗／重試／復原邊界與可驗證性；若更簡單、安全或易維護的替代方向會改變 proposal 的行為、範圍、影響或驗收條件，依重大歧義規則澄清，否則直接寫出最終方向；在既有 proposal、tasks 與 acceptance 中記錄 source of truth、commit point、retry／recovery 與不可重複副作用；需追蹤歸檔的完整 review 使用有界 `研究` proposal，一次性唯讀 review 不強制進入 SDD，`自審提案` 不擴張成 repository audit |
-| 核准語意 | CLI transition tests 與 Skill command rule | `draft` 只說「實作」會詢問；「開始實作」以 snapshot 呼叫 `approve` 並驗證 manifest、metadata 與 `approved` |
+| 核准語意 | CLI transition tests 與 Skill command rule | `draft` 只說「實作」會詢問；「開始實作」或明確同意同一對話中待確認的目標時，以 snapshot 呼叫 `approve` 並驗證 manifest、metadata 與 `approved`；`approve --tasks-only` 不能用於首次核准或已改變的目標 |
 | 缺檔防呆 | 規則文字存在 | 缺目錄或任一 artifact 時要求先提案、不動程式碼 |
-| 修訂 | 規則文字存在 | 保留已勾任務、未勾任務最多 10 條、重設 `draft` 重新等核准；實質改變目標時建議另開新變更 |
+| 修訂 | 規則文字存在 | 保留已勾任務、未勾任務最多 10 條、重設 `draft` 重新等核准；實質改變目標時建議另開新變更；只改任務拆法時不需使用者重新核准 |
 | deterministic read 與 managed mutation path | `SKILL.md` 只定義 CLI orchestration；parser、transition 與 failure-injection tests 可重現結果 | agent 不自行解析 artifact，也不直接改既有 status、checkbox、metadata、archive location 或 INDEX；嚴格錯誤在 mutation 前停止，只有放棄 preflight 降級計數 |
 | 放棄 preflight | `abandon-preflight` fixtures 驗證警告、計數與 snapshot | 「放棄」／「取消提案」只回報 CLI 進度、警告與兩個 hash 後停止；狀態、目錄與 INDEX 均未變 |
 | 確認放棄 | CLI terminal tests、snapshot 比對與 Skill rule | 一字不差的「確認放棄 <短名稱>」才重跑 preflight；執行環境比對 transcript 與最新 JSON 內的兩個 hash，不目視比對；相符時呼叫 `abandon`，不符時重新確認 |
@@ -136,7 +136,7 @@ matrix 依 v1 policy 完成並保留為歷史基準，不修改、重算、替�
 | Managed-state drift | attestation/doctor tests | 正常正文修改不造成 drift；status、checkbox 或 metadata 不符回報 `OUT_OF_BAND_DRIFT`，不得宣稱辨識修改者 |
 | Schema v2 | Schema v2 fixtures、common-model 與 research archive tests | 新提案含明確 version；六種類型可讀；研究結論可歸檔重建；v1/legacy 不 migration，future version fail closed |
 | 團隊／worktree 邊界 | CI contract、install matrix、worktree 與 concurrency tests | 同 proposal 維持單一 owner；不同 short name／worktree 不互相污染；stale INDEX 可偵測並重建 |
-| git 行為 | 規則文字存在 | 未經使用者要求不建立 commit。唯一例外是使用者核准含平行計畫的提案：核准前須先說明，這項核准也授權 Worker 分支的 commit 與本機整合 commit；一律不含 push |
+| git 行為 | 規則文字存在 | 未經使用者要求不建立 commit。唯一例外是目標確認：確認前須先說明，這項核准也授權 Worker 分支的 commit 與本機整合 commit；一律不含 push |
 | 輸出語言 | `SKILL.md` Reporting 節含明文規則 | 全程使用者面向回報、提問與錯誤說明為繁體中文；回報詞元（第 N 條完成／全部完成／歸檔完成／已放棄）不變 |
 
 ## 觸發語法差異（提醒）

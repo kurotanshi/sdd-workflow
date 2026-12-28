@@ -346,8 +346,7 @@ class SupportedRecoveryTests(unittest.TestCase):
                     "--recovery-timestamp",
                     data["recovery_timestamp"],
                 )
-            # Only the coordinator check may start a process, and only Git.
-            self.assertEqual({call.args[0][0] for call in historical_tests.call_args_list}, {"git"})
+            historical_tests.assert_not_called()
             self.assertEqual(code, 0, repaired)
             self.assertTrue(repaired["data"]["committed"])
             self.assertEqual(repaired["data"]["outcome"], "APPLIED")
