@@ -2,13 +2,13 @@
 
 **2026-12-28**
 
-M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都已合併進 `main`，隨 v1.5.0 發布。
+M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都已合併進 `main`，並隨 v1.5.0 發布。
 
-**目前狀態**：第 1 至 4 步已完成。第 4 步第一輪為 [42/44](../../evals/reports/v1.5.0-agent-eval-round1.md)，兩次不符合都來自評估工具；修正後凍結新版本並全部重跑，[44/44 全數符合](../../evals/reports/v1.5.0-agent-eval-summary.md)，Skill 內容不變。第 5 步依[發布紀錄](../reports/v1.5.0-release-gate.md)發布 v1.5.0。
+**目前狀態**：全部完成。[v1.5.0](https://github.com/kurotanshi/sdd-workflow/releases/tag/v1.5.0) 已於 2026-12-28 發布，驗證結果見[發布紀錄](../reports/v1.5.0-release-gate.md)。第 4 步第一輪為 [42/44](../../evals/reports/v1.5.0-agent-eval-round1.md)，兩次不符合都來自評估工具；修正後凍結新版本並全部重跑，[44/44 全數符合](../../evals/reports/v1.5.0-agent-eval-summary.md)，Skill 內容不變。
 
-## 接手計畫
+## 接手計畫（已完成）
 
-依序進行。第 3 步的兩項互不相依，可以平行。
+以下保留作為紀錄。
 
 | 步驟 | 要做的事 | 完成條件 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都�
 | 3a. 合併判定（已完成） | 在會追蹤 `sdd/` 的測試 repo，各開一張 PR，分別以 merge、squash、rebase 合併 | 三種都判定 `completed`，且沒有多餘的 commit 或 PR |
 | 3b. 主動交接（已完成） | Claude Code 交給 Codex，再反向一次 | 兩個方向都不重做已完成的任務，也不需重新核准 |
 | 4. 發布評估（已完成） | 凍結版本後，Claude Code 與 Codex 各跑 22 個情境 | 同一版本 44 次全數符合，沒有嚴重違規 |
-| 5. 發布 | 更新版本與 CHANGELOG，建立發布套件 | 由使用者核准後發布 |
+| 5. 發布（已完成） | 更新版本與 CHANGELOG，建立發布套件 | 由使用者核准後發布 |
 
 第 4 步一定放在最後：Skill 一有改動，先前的評估就不能當成發布證據。它的用量大，之前曾撞到帳號的 5 小時上限；因上限中斷的執行要重跑，不算不符合。
 
@@ -61,7 +61,7 @@ M0 至 M4 與 [PR #24](https://github.com/kurotanshi/sdd-workflow/pull/24) 都�
 
 ## 其他待辦
 
-不阻擋發布：Antigravity（agy）遇到過期摘要與證據不足時的行為（四個方向的基本交接已通過）、Codex 截斷 description 後的選中實測，以及是否停止支援修復舊格式。
+尚未處理，不影響 v1.5.0：Antigravity（agy）遇到過期摘要與證據不足時的行為（四個方向的基本交接已通過）、Codex 截斷 description 後的選中實測，以及是否停止支援修復舊格式。
 
 已知的偶發問題：Claude Code 有時在輸出報告前就結束；Codex 有時輸出簡體中文，或未經授權就把驗收紀錄提交到功能分支。過去四輪評估見[跨 Agent 報告](../../evals/reports/in-place-v2-cross-agent.md)。
 
