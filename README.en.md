@@ -19,7 +19,7 @@ Its goal is to help AI Agents complete most change tasks by turning the expected
 
 - **You Decide Only the Goal and the Result**: You confirm the goal, exclusions, and acceptance conditions, then judge the final result. The Agent decides how to split, order, and parallelize the work.
 - **Confirmed Before Implementation**: The Agent states the goal and acceptance conditions first, and implements only a proposal that you explicitly approved, for example with `開始實作`.
-- **Task-by-Task Progress**: Implement and verify one task at a time instead of producing a large batch that is difficult to review.
+- **Task-by-Task Verification**: Integrate and verify one task at a time, including when tasks run in parallel, instead of producing a large batch that is difficult to review.
 - **Engineering Evidence**: Load the minimum context before each task, check official documentation for version-dependent decisions, and apply only project-declared quality standards that are relevant to the change.
 - **Requirement Freezing**: Stop code changes when the goal or acceptance conditions change, revise the proposal, and wait for reapproval. A different split alone does not interrupt you.
 - **Authoritative Recovery**: Recover authoritative state across sessions, handoffs, failed writes, and archival.
@@ -70,8 +70,8 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
 4. **Requirement Changes**
    State changed requirements. The Agent revises the proposal and waits for a new `開始實作`.
 
-5. **Accept & Archive (`歸檔 <short-name>`)
-   Once everything is complete, the Agent reports the result and evidence for each acceptance condition, and you judge only whether the result is what you expected. Explicitly accept the result before the feature PR's final review, or reply `歸檔 <short-name>`. When proposals are tracked by Git, the acceptance record belongs in the same PR: the Agent commits it if you authorize commits; otherwise you do. You merge the PR. If review asks for changes, withdraw the acceptance, fix the result, and accept it again. After the merge the Agent derives completion from the target branch, so no separate archive PR is needed. Without a PR, the proposal closes locally only after you explicitly confirm it. Proposals created before the update keep their original archive behavior. Acceptance, merge, and deployment are separate facts; one does not prove another. Update the package for every Agent together; see the [compatibility guide](docs/compatibility.md#upgrade-order). Replay the example with `python3 examples/sample-web-api/run-walkthrough.py`.
+5. **Accept & Archive (`歸檔 <short-name>`)**
+   Once everything is complete, the Agent reports the result and evidence for each acceptance condition, and you judge only whether the result is what you expected. Explicitly accept the result before the feature PR's final review, or reply `歸檔 <short-name>`. When proposals are tracked by Git, the acceptance record belongs in the same PR: the Agent commits it if you authorize commits; otherwise you do. You merge the PR. If review asks for changes, withdraw the acceptance, fix the result, and accept it again. After the merge the Agent derives completion from the target branch, so no separate archive PR is needed. Without a PR, the proposal closes locally only after you explicitly confirm it. Proposals created before the update keep their original archive behavior. Acceptance, merge, and deployment are separate facts; one does not prove another. Update the package for every Agent together; see the [compatibility guide](docs/compatibility.md#upgrade-order). Replay the example, which shows the archive flow used before the update, with `python3 examples/sample-web-api/run-walkthrough.py`.
 
 ## Workflow and Safety Boundaries
 
@@ -83,30 +83,35 @@ The install location is `~/.claude/skills/sdd-workflow/`. Start a fresh session 
 | **Revise** | State the requirement change | Stop code changes, update the proposal, and wait for reapproval; changing only the split needs none |
 | **Hand off** | `/sdd-workflow 交接 <short-name>`<br>`/sdd-workflow 接手 <short-name>` | Rebuild progress from project data and keep uncommitted changes; stop writing when evidence is missing |
 | **Parallel** | None; say so if you want sequential work | Assigns several independent tasks on its own, with temporary branches and local commits; never pushes or merges into the target branch |
-| **Archive** | `歸檔 <short-name>` | Archive only after reliable task completion and user acceptance |
+| **Accept / Archive** | Accept explicitly, or `歸檔 <short-name>` | Record acceptance only after every task is complete and you accept; never merge for you or open a separate archive PR. Withdraw the acceptance first when review asks for changes |
 | **Abandon** | `放棄` / `取消提案`, then <br>`確認放棄 <short-name>` | Show a read-only preflight first; never revert code or Git |
 
 - Invoke the workflow explicitly with `$sdd-workflow` or `/sdd-workflow`. The Skill does not expand its trigger surface for generic "analysis" or "cancel" requests.
 - A standalone `取消` only asks whether you mean a code/Git rollback or SDD proposal abandonment. Source-control rollback is a separate operation and never changes proposal state as a side effect.
-- The bundled CLI is authoritative for proposal state, task progress, snapshots, metadata, archives, and `INDEX.md`. Do not manually edit status, checkboxes, `.sdd` metadata, archive directories, or `INDEX.md`. Follow stable error `code` and `action` values; never use guessing or repeated commands to hide inconsistent state.
+- The bundled CLI is authoritative for proposal state, task progress, acceptance records, snapshots, metadata, archives, and `INDEX.md`. Do not manually edit status, checkboxes, `.sdd` metadata, archive directories, or `INDEX.md`. Follow stable error `code` and `action` values; never use guessing or repeated commands to hide inconsistent state.
 
 ## Workflow Lifecycle
 
 ```mermaid
-flowchart LR
-    A["Proposal"] --> Q{"Self-review?"}
-    Q -- "Yes" --> SR["自審提案"]
-    SR --> B["Explicit approval"]
-    Q -- "Skip" --> B
-    B --> C["Implement and verify each task"]
-    C --> D{"Requirements changed?"}
-    D -- "Yes" --> REV["Revise and reapprove"]
-    REV --> C
-    D -- "No" --> E["User acceptance"]
-    E --> F["Archive"]
+flowchart TD
+    A["Proposal: goal and acceptance conditions"] --> B{"You confirm the goal?"}
+    A -. "Optional" .-> S["Self-review (自審提案)"] -.-> B
+    B -- "Adjust" --> A
+    B -- "開始實作" --> C["Agent splits the work, one by one or in parallel"]
+    C --> D["Integrate and verify each task"]
+    D -- "Tasks remain" --> C
+    D -- "Requirements changed" --> R["Stop code changes, revise the proposal"]
+    R -- "Confirm again" --> B
+    D -- "All complete" --> E{"You accept the result?"}
+    E -- "Requirements changed" --> R
+    E -- "Fix within scope" --> F["Fix and verify again"] --> E
+    E -- "Accept, with a PR" --> P["Acceptance record joins the same PR for final review"]
+    P -- "Changes requested: withdraw acceptance" --> F
+    P -- "You merge the PR" --> M["Read-only check of the target branch"] --> Z(["Completed"])
+    E -- "Accept, no PR" --> L["Close locally after you confirm"] --> Z
 ```
 
----
+If the target branch cannot be shown to contain the accepted result after the merge, the proposal stays accepted with integration pending. Withdraw the acceptance before changing requirements or abandoning the proposal. After an interruption or a change of Agent, continue with `接手`. Proposals created before the update still close with `歸檔` after acceptance.
 
 ## Task Size and Workflow
 
@@ -120,7 +125,7 @@ Cross-file or cross-module work is ordered by dependency and preferably sliced i
 
 During implementation, version-dependent framework, library, SDK, or tool decisions are checked against the project's actual version and official documentation. Before `complete-task`, the Agent applies only a Definition of Done explicitly declared in project instructions, contributor guidance, or CI documentation and relevant to the change. No declaration means no invented check; conflicting declarations stop for clarification.
 
-Every size follows `proposal → explicit approval → task-by-task implementation and verification → user acceptance → archive`. This makes results easier to check, but does not guarantee that an Agent never makes a mistake; acceptance conditions and actual validation remain the evidence of completion.
+Every size follows `proposal → explicit approval → implementation and task-by-task verification → user acceptance → closure`. This makes results easier to check, but does not guarantee that an Agent never makes a mistake; acceptance conditions and actual validation remain the evidence of completion.
 
 ### Good fits
 
@@ -140,15 +145,11 @@ Most tasks that produce an observable project change fit the SDD framework, incl
 - Git/code rollback, emergency recovery, or deployment; these are outside SDD proposal state.
 - Generic cancellation that does not target an SDD proposal.
 
----
-
 ## v1.5.0
 
 You confirm the goal and acceptance conditions once. The Agent decides how to split and assign the work, and independent tasks can run in parallel. A proposal stays in `sdd/<short-name>/` throughout. After its pull request is merged, completion is derived from the target branch, with no separate archive pull request. This release also adds acceptance that can be withdrawn, and `交接` / `接手` to hand work from one Agent to another. Existing proposals need no conversion and keep their original archive flow; proposal schemas v1/v2 and the JSON output version are unchanged. Older CLIs cannot write proposals in the new format, so update the package for every Agent before creating new proposals. See [compatibility](docs/compatibility.md#upgrade-order).
 
 Replace the complete package when updating. Never mix files from different releases.
-
----
 
 ## Documentation
 
@@ -159,8 +160,6 @@ Replace the complete package when updating. Never mix files from different relea
 - Contributing and tests: [`CONTRIBUTING.en.md`](./CONTRIBUTING.en.md)
 
 The canonical Skill lives in one place: [`skills/sdd-workflow/`](./skills/sdd-workflow/) in this repo. Copies installed into tool directories (such as `~/.claude/skills/` or `~/.agents/skills/`) are regenerated artifacts and get overwritten on every update. To change the Skill, edit the repo source and reinstall; never edit an installed copy, or your changes will be lost on the next update and the tools will drift apart.
-
----
 
 ## Acknowledgements
 

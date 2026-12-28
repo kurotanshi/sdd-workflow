@@ -19,7 +19,7 @@
 
 - **你只決定目標與成果**：你確認目標、不做的事與驗收條件，再檢查最終成果。怎麼拆分、先後順序與是否平行由 Agent 決定。
 - **確認後才實作**：Agent 先列出目標與驗收條件，唯有取得你明確同意（如 `開始實作`）的 proposal 才能進入實作。
-- **逐條實作與驗證**：每次實作並驗證一條 task，避免一次產生大量難以核對的變更。
+- **逐條驗證**：一次只整合並驗證一條 task，平行實作時也一樣，避免一次產生大量難以核對的變更。
 - **工程品質查證**：開始 task 前整理最小必要 context；版本相依決策查對官方文件；完成前只套用專案明確宣告且相關的品質標準。
 - **需求變更即時凍結**：目標或驗收條件改變時停止改碼、修訂 proposal，取得重新核准後再繼續。只調整拆法則不打擾你。
 - **狀態權威與可恢復性**：讓跨 session、交接、失敗重試與歸檔都能從專案中的權威狀態恢復。
@@ -69,7 +69,7 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 5. 全部完成後，Agent 依每個驗收條件列出結果與證據，你只需判斷成果是否合乎預期。在功能 PR 最終審查前明確驗收，或回覆 `歸檔 <短名稱>`。提案有納入 Git 時，驗收紀錄要放進同一張 PR：你授權 commit 時由 Agent 提交，否則由你提交。PR 由你合併。審查要求修改時可撤回驗收，修正後再驗收一次。PR 合併後，Agent 從目標分支判定提案已完成，不需要另開歸檔 PR。沒有 PR 時，由你明確確認後在本機結案。更新前建立的提案維持原本的歸檔方式。驗收、合併與部署是三件事，完成其中一項不代表其他也完成。更新時請一併更新每個 Agent 的套件，見[相容性說明](docs/compatibility.md#upgrade-order)。
 
 > [!TIP]
-> 可重跑完整案例：`python3 examples/sample-web-api/run-walkthrough.py`
+> 可重跑完整案例（示範更新前的歸檔方式）：`python3 examples/sample-web-api/run-walkthrough.py`
 
 ## 工作方式與安全邊界
 
@@ -81,32 +81,35 @@ Install skills/sdd-workflow from https://github.com/kurotanshi/sdd-workflow into
 | **修訂** | 說明需求變更 | 停止改碼，更新 proposal，等待重新核准；只改拆法不需重新核准 |
 | **換手** | `/sdd-workflow 交接 <短名稱>`<br>`/sdd-workflow 接手 <短名稱>` | 從專案資料重建進度，保留未提交修改；證據不足時停止寫入 |
 | **平行** | 不需動作；要逐項進行時請說明 | 有多項獨立工作時自行分派，使用暫時分支與本機 commit，不 push、不合併到目標分支 |
-| **歸檔** | `歸檔 <短名稱>` | 只在可靠 task 全數完成且使用者驗收後歸檔 |
+| **驗收／歸檔** | 明確驗收，或 `歸檔 <短名稱>` | task 全數完成且你驗收後才寫入驗收紀錄；不代你合併，也不另開歸檔 PR。審查要求修改時先撤回驗收 |
 | **放棄** | `放棄` / `取消提案`，再 `確認放棄 <短名稱>` | 先顯示唯讀 preflight；不復原程式碼或 Git |
 
 - 可用 `$sdd-workflow` 或 `/sdd-workflow` 明確啟動流程。Skill 不會因一般的「分析」或「取消」自動擴張觸發範圍。
 - 單獨說「取消」只會先詢問你是要復原程式碼／Git，還是放棄 SDD proposal。Source-control rollback 是另一項操作，不會連帶修改 proposal state。
-- bundled CLI 是 proposal 狀態、task 進度、snapshot、metadata、archive 與 `INDEX.md` 的權威。不要手動改 status、checkbox、`.sdd` metadata、archive 目錄或 `INDEX.md`。遇到錯誤時依穩定的 `code` 與 `action` 處理；不要用猜測或重跑掩蓋不一致。
-
----
+- bundled CLI 是 proposal 狀態、task 進度、驗收紀錄、snapshot、metadata、archive 與 `INDEX.md` 的權威。不要手動改 status、checkbox、`.sdd` metadata、archive 目錄或 `INDEX.md`。遇到錯誤時依穩定的 `code` 與 `action` 處理；不要用猜測或重跑掩蓋不一致。
 
 ## SDD 工作流程
 
 ```mermaid
-flowchart LR
-    A["提案"] --> Q{"需要自審？"}
-    Q -- "是" --> SR["自審提案"]
-    SR --> B["明確核准"]
-    Q -- "否" --> B
-    B --> C["逐條實作與驗證"]
-    C --> D{"需求改變？"}
-    D -- "是" --> REV["修訂並重新核准"]
-    REV --> C
-    D -- "否" --> E["使用者驗收"]
-    E --> F["歸檔"]
+flowchart TD
+    A["提案：目標與驗收條件"] --> B{"你確認目標？"}
+    A -. "可選" .-> S["自審提案"] -.-> B
+    B -- "要調整" --> A
+    B -- "開始實作" --> C["Agent 拆分，逐條或平行實作"]
+    C --> D["逐條整合與驗證"]
+    D -- "還有 task" --> C
+    D -- "需求改變" --> R["停止改碼，修訂提案"]
+    R -- "重新確認" --> B
+    D -- "全部完成" --> E{"你驗收成果？"}
+    E -- "需求改變" --> R
+    E -- "範圍內修正" --> F["修正並重新驗證"] --> E
+    E -- "同意，有 PR" --> P["驗收紀錄放進同一張 PR，最終審查"]
+    P -- "要求修改，先撤回驗收" --> F
+    P -- "你合併 PR" --> M["從目標分支唯讀判定"] --> Z(["已完成"])
+    E -- "同意，沒有 PR" --> L["你確認後在本機結案"] --> Z
 ```
 
----
+合併後若無法證明目標分支含有已驗收的內容，提案會維持「已驗收，整合待確認」。驗收後需求改變或要放棄，都要先撤回驗收。中斷或更換 Agent 時用 `接手` 續作。更新前建立的提案，驗收後仍以 `歸檔` 結案。
 
 ## 任務大小與流程
 
@@ -120,7 +123,7 @@ SDD 的規格份量應與任務相稱，但這個 Skill 不會因任務很小就
 
 實作時，版本相依的 framework、library、SDK 或工具決策會先核對專案實際版本與官方文件；`complete-task` 前只採用 project instructions、contributor guidance 或 CI 文件明確宣告且與變更相關的 Definition of Done。沒有宣告不會自行發明檢查，衝突宣告會先停下回報。
 
-不論規模，流程都是 `提案 → 明確核准 → 逐條實作與驗證 → 使用者驗收 → 歸檔`。這套流程提高結果的可核對性，但不保證 Agent 永遠不犯錯；驗收條件與實際測試仍是判斷完成與否的依據。
+不論規模，流程都是 `提案 → 明確核准 → 實作與逐條驗證 → 使用者驗收 → 結案`。這套流程提高結果的可核對性，但不保證 Agent 永遠不犯錯；驗收條件與實際測試仍是判斷完成與否的依據。
 
 ### 適合使用
 
@@ -140,15 +143,11 @@ SDD 的規格份量應與任務相稱，但這個 Skill 不會因任務很小就
 - Git／程式碼 rollback、緊急復原或部署操作；這些不屬於 SDD proposal state。
 - 沒有指向 SDD 提案的一般「取消」。
 
----
-
 ## v1.5.0
 
 你只需確認一次目標與驗收條件，拆分與派工由 Agent 決定，互不相依的任務可以平行進行。提案全程留在 `sdd/<short-name>/`；PR 合併後，由目標分支的內容判定完成，不需要另開歸檔 PR。也新增可撤回的驗收，以及跨 Agent 的 `交接` 與 `接手`。既有提案不需轉換，沿用原本的歸檔方式；proposal schema v1/v2 與 JSON output version 均不變。舊版 CLI 不能寫入新格式提案，請先更新所有 Agent 的套件，再建立新提案，見[相容性說明](docs/compatibility.md#upgrade-order)。
 
 從舊版更新時請替換完整 package，不要混合不同版本的檔案。
-
----
 
 ## 文件
 
