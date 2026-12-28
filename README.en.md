@@ -1,6 +1,6 @@
 # sdd-workflow
 
-> Version v1.4.0 ｜ [繁體中文](./README.md)
+> Version v1.5.0 ｜ [繁體中文](./README.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -142,9 +142,9 @@ Most tasks that produce an observable project change fit the SDD framework, incl
 
 ---
 
-## v1.4.0
+## v1.5.0
 
-This minor release adds bounded high-risk proposal intake, approval-relevant baseline and authority-split checks, plus explicitly confirmed, retryable, safely restorable reconstruction for legacy proposals and archives. Existing valid proposals need no conversion; proposal schemas v1/v2 and JSON output version remain unchanged.
+You confirm the goal and acceptance conditions once. The Agent decides how to split and assign the work, and independent tasks can run in parallel. A proposal stays in `sdd/<short-name>/` throughout. After its pull request is merged, completion is derived from the target branch, with no separate archive pull request. This release also adds acceptance that can be withdrawn, and `交接` / `接手` to hand work from one Agent to another. Existing proposals need no conversion and keep their original archive flow; proposal schemas v1/v2 and the JSON output version are unchanged. Older CLIs cannot write proposals in the new format, so update the package for every Agent before creating new proposals. See [compatibility](docs/compatibility.md#upgrade-order).
 
 Replace the complete package when updating. Never mix files from different releases.
 

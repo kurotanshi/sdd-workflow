@@ -2,7 +2,7 @@
 
 本專案的所有重要變更都記錄在此檔。格式參考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
-## Unreleased
+## v1.5.0 — 2026-12-28
 
 ### Added
 - 新提案由 `create` 建立於 `sdd/<short-name>/`，帶有不可變的識別碼，全程不搬目錄，也不寫共用 INDEX。
